@@ -209,6 +209,8 @@ uniform vec3 uCamUp;
 uniform float uPencil;
 uniform float uHatch;
 uniform float uHatchSpacing;
+uniform float uStyleMode; // 0 = watercolor, 1 = 3D pixel art, 2 = cel-shaded toon
+uniform float uDither;    // ordered 2x2 Bayer dither amount in pixel mode
 uniform float uGlow;      // 0 by day to 1 at night
 // Palette colours the patterns need (linear).
 uniform vec3 uInk;
@@ -379,10 +381,24 @@ float band(float d, float w){ float fw = fwidth(d) * 1.2; return 1.0 - smoothste
 float fade(float period){ return clamp((period * PX - 2.5) / 4.0, 0.0, 1.0); }
 float fadeAt(float period){ return fade(period); }
 
+float bayer2(vec2 p){
+  ivec2 q = ivec2(floor(p)) & 1;
+  int idx = q.x == 0 ? (q.y == 0 ? 0 : 3) : (q.y == 0 ? 2 : 1);
+  return (float(idx) + 0.5) * 0.25;
+}
+
 // The stepped tone for a normal: 1 lit, down to 0.66 facing away.
 float toneOf(vec3 n){
   float d = dot(n, uLight);
-  return d > 0.75 ? 1.0 : (d > 0.35 ? 0.9 : (d > -0.1 ? 0.79 : (d > -0.42 ? 0.71 : 0.66)));
+  if (uStyleMode < 0.5) {
+    return d > 0.75 ? 1.0 : (d > 0.35 ? 0.9 : (d > -0.1 ? 0.79 : (d > -0.42 ? 0.71 : 0.66)));
+  }
+  if (uStyleMode < 1.5) {
+    float dp = d + (bayer2(gl_FragCoord.xy) - 0.5) * uDither * 0.22;
+    return 0.64 + 0.09 * step(-0.32, dp) + 0.14 * step(0.18, dp) + 0.15 * step(0.66, dp);
+  }
+  return 0.65 + 0.08 * smoothstep(-0.36, -0.30, d) + 0.14 * smoothstep(0.16, 0.22, d)
+    + 0.15 * smoothstep(0.65, 0.71, d);
 }
 vec3 shade(vec3 c, float s){
   // Shadows drift slightly cool and violet rather than just darker: it reads as paint, not plastic.
@@ -967,14 +983,18 @@ void main(){
     // Grounding: a cooler, darker tone, and the pencil pressed harder there.
     float gnd = hatchable > 0.5 ? grounding(n) * uGround : 0.0;
     col *= mix(vec3(1.0), vec3(0.76, 0.77, 0.9), gnd);
-    depth = max(depth, gnd * 1.15);
-    float amount = hatchLayer(hp, hd, 0.0) * depth;
-    if (s < 0.75) {
-      // the darkest faces get a second, crossing layer
-      amount = max(amount, hatchLayer(hp / 1.3, vec2(-hd.y, hd.x), 9.0) * 0.6);
+    if (uHatch > 0.001) {
+      depth = max(depth, gnd * 1.15);
+      float amount = hatchLayer(hp, hd, 0.0) * depth;
+      if (s < 0.75) {
+        // the darkest faces get a second, crossing layer
+        amount = max(amount, hatchLayer(hp / 1.3, vec2(-hd.y, hd.x), 9.0) * 0.6);
+      }
+      col *= 1.0 - uHatch * hatchable * amount * 0.17;
     }
-    col *= 1.0 - uHatch * hatchable * amount * 0.17;
-    col = mix(col, uInk, clamp(pen * uPencil, 0.0, 1.0));
+    if (uPencil > 0.001) {
+      col = mix(col, uInk, clamp(pen * uPencil, 0.0, 1.0));
+    }
   }
 
   oColor = vec4(toSrgb(col), glow);

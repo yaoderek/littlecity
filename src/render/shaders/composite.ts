@@ -170,6 +170,8 @@ uniform vec3 uWeights;     // ink strength of a silhouette, a seam, a crease
 uniform float uWobble;
 uniform float uBoil;
 uniform float uPaperAmt;
+uniform float uStyleMode;   // 0 = watercolor, 1 = 3D pixel art, 2 = cel-shaded toon
+uniform float uNormalHi;    // convex ridge normal highlight boost
 uniform vec3 uInk;
 uniform vec3 uTint;
 uniform vec3 uLift;
@@ -334,13 +336,79 @@ float edge(vec2 uv, float thick){
 #endif
 }
 
+// Crisp 1-texel edge & ridge detector for real-time 3D pixel art (reusing tDepth + tId G-buffer).
+void pixelEdgesAt(ivec2 tc, ivec2 size, out float eSil, out float eSeam, out float eConvex){
+  ivec2 c = clamp(tc, ivec2(0), size - 1);
+  ivec2 ca = min(c + ivec2(1, 0), size - 1), cb = max(c - ivec2(1, 0), ivec2(0));
+  ivec2 cc = min(c + ivec2(0, 1), size - 1), cd = max(c - ivec2(0, 1), ivec2(0));
+  vec4 s0 = texelFetch(tId, c, 0);
+  float drawn = step(0.5 / 255.0, s0.z + s0.w);
+  if (drawn < 0.5) { eSil = 0.0; eSeam = 0.0; eConvex = 0.0; return; }
+  float dm = texelFetch(tDepth, c, 0).x;
+  float da = texelFetch(tDepth, ca, 0).x, db = texelFetch(tDepth, cb, 0).x;
+  float dc = texelFetch(tDepth, cc, 0).x, dd = texelFetch(tDepth, cd, 0).x;
+  vec4 sa = texelFetch(tId, ca, 0), sb = texelFetch(tId, cb, 0);
+  vec4 sc = texelFetch(tId, cc, 0), sd = texelFetch(tId, cd, 0);
+#ifdef PERSP
+  float zm = linZ(dm);
+  float im = 1.0 / zm;
+  float ia = 1.0 / linZ(da), ib = 1.0 / linZ(db);
+  float ic = 1.0 / linZ(dc), id = 1.0 / linZ(dd);
+  float jx = max(0.0, 2.0 * im - ia - ib) * zm * zm;
+  float jy = max(0.0, 2.0 * im - ic - id) * zm * zm;
+  float pairJumpA = abs(linZ(da) - zm), pairJumpB = abs(linZ(db) - zm);
+  float pairJumpC = abs(linZ(dc) - zm), pairJumpD = abs(linZ(dd) - zm);
+  float nearTol = max(0.18, zm * 0.03);
+#else
+  float jx = max(0.0, da + db - 2.0 * dm) * uDepthRange;
+  float jy = max(0.0, dc + dd - 2.0 * dm) * uDepthRange;
+  float pairJumpA = abs(da - dm) * uDepthRange, pairJumpB = abs(db - dm) * uDepthRange;
+  float pairJumpC = abs(dc - dm) * uDepthRange, pairJumpD = abs(dd - dm) * uDepthRange;
+  float nearTol = 0.22;
+#endif
+  float jump = max(jx, jy);
+  eSil = smoothstep(uDepthT * 2.2, uDepthT * 5.0, jump) * WEIGHTS.x;
+
+  float id0 = s0.z * 256.0 + s0.w;
+  float ida = sa.z * 256.0 + sa.w, idb = sb.z * 256.0 + sb.w;
+  float idc = sc.z * 256.0 + sc.w, idd = sd.z * 256.0 + sd.w;
+  float seam = 0.0;
+  if (pairJumpA < nearTol && id0 > ida + 0.5 / 255.0) seam = 1.0;
+  if (pairJumpB < nearTol && id0 > idb + 0.5 / 255.0) seam = 1.0;
+  if (pairJumpC < nearTol && id0 > idc + 0.5 / 255.0) seam = 1.0;
+  if (pairJumpD < nearTol && id0 > idd + 0.5 / 255.0) seam = 1.0;
+  eSeam = seam * (1.0 - eSil) * WEIGHTS.y;
+
+  vec3 n0 = decN(s0);
+  vec3 na = decN(sa), nb = decN(sb), nc = decN(sc), nd = decN(sd);
+  float l0 = dot(n0, uLightView);
+  float hi = 0.0;
+  if (pairJumpA < nearTol && (na.x - n0.x) > 0.28 && l0 >= dot(na, uLightView) - 0.02) hi = 1.0;
+  if (pairJumpB < nearTol && (n0.x - nb.x) > 0.28 && l0 >= dot(nb, uLightView) - 0.02) hi = 1.0;
+  if (pairJumpC < nearTol && (nc.y - n0.y) > 0.28 && l0 >= dot(nc, uLightView) - 0.02) hi = 1.0;
+  if (pairJumpD < nearTol && (n0.y - nd.y) > 0.28 && l0 >= dot(nd, uLightView) - 0.02) hi = 1.0;
+  eConvex = hi * (1.0 - eSil);
+}
+
+float toonConvexAt(vec2 uv, vec3 n0){
+  vec2 d = uPR / uOut;
+  vec3 na = decN(texture(tId, uv + vec2(d.x, 0.0)));
+  vec3 nb = decN(texture(tId, uv - vec2(d.x, 0.0)));
+  vec3 nc = decN(texture(tId, uv + vec2(0.0, d.y)));
+  vec3 nd = decN(texture(tId, uv - vec2(0.0, d.y)));
+  float conv = max(max(na.x - n0.x, n0.x - nb.x), max(nc.y - n0.y, n0.y - nd.y));
+  return smoothstep(0.22, 0.52, conv) * smoothstep(-0.05, 0.45, dot(n0, uLightView));
+}
+
 void main(){
   vec2 fc = gl_FragCoord.xy / uPR;     // CSS pixels, so grain and wobble do not depend on the pixel ratio
   vec2 fw = fc - uOrigin;              // ... and these follow the world when the view pans
   float t = uBoil * floor(uTime * 2.0) * 17.31;
   float steady = min(uWobble, 1.0);
 
-  vec4 pen = penAt(vUv, t);
+  bool pixelMode = uStyleMode > 0.5 && uStyleMode < 1.5;
+  bool toonMode = uStyleMode >= 1.5;
+  vec4 pen = uStyleMode > 0.5 ? vec4(0.0, 0.0, 0.5, 1.0) : penAt(vUv, t);
   float thick = uThick;
 #ifdef PERSP
   // Line weight by distance, as the orbit camera's is by zoom (index.ts): the scale of the page is
@@ -367,11 +435,17 @@ void main(){
     gWeights = vec3(uWeights.x, uWeights.y * detail, uWeights.z * detail);
   }
 #endif
+  float pixSil = 0.0, pixSeam = 0.0, pixConvex = 0.0;
+  ivec2 pixSize = textureSize(tColor, 0);
+  ivec2 pixCoord = clamp(ivec2(gl_FragCoord.xy), ivec2(0), pixSize - 1);
+  if (pixelMode) {
+    pixelEdgesAt(pixCoord, pixSize, pixSil, pixSeam, pixConvex);
+  }
 #ifndef INK_TEX
   float weight = mix(1.0, 0.72 + 0.56 * pen.z, steady);
-  float e = edge(vUv + pen.xy * uWobble * uPR / uOut, thick * weight);
+  float e = pixelMode ? max(pixSil, pixSeam * 0.55) : edge(vUv + pen.xy * uWobble * uPR / uOut, thick * weight);
 #else
-  float e = texture(tInk, vUv).r;
+  float e = pixelMode ? max(pixSil, pixSeam * 0.55) : texture(tInk, vUv).r;
 #endif
 
 #if defined(INK_ONLY)
@@ -379,15 +453,17 @@ void main(){
 #elif defined(GHOST)
   // The ghost preview over the finished page: its wash, graded like the page, outlined in pencil
   // (graphite: lighter than the pen, and the pressure comes and goes along the stroke).
-  vec4 c0 = texture(tColor, vUv);
+  vec4 c0 = pixelMode ? texelFetch(tColor, pixCoord, 0) : texture(tColor, vUv);
   vec3 wash = c0.rgb * uTint;
   wash = mix(vec3(dot(wash, vec3(0.299, 0.587, 0.114))), wash, uSat) + uLift;
-  float pencil = clamp(e * 1.15, 0.0, 1.0) * (0.55 + 0.45 * n2(fw * 0.13 + 5.0 + t));
+  float pencil = pixelMode
+    ? clamp(e * 1.25, 0.0, 1.0)
+    : clamp(e * 1.15, 0.0, 1.0) * (toonMode ? 0.88 : (0.55 + 0.45 * n2(fw * 0.13 + 5.0 + t)));
   vec3 lead = mix(uInk, uTint * 0.7, 0.28);
   oColor = vec4(mix(wash * c0.a, lead, pencil), 1.0 - (1.0 - c0.a) * (1.0 - pencil));
 #else
-  vec4 c0 = texture(tColor, vUv);
-  vec4 sid = texture(tId, vUv);
+  vec4 c0 = pixelMode ? texelFetch(tColor, pixCoord, 0) : texture(tColor, vUv);
+  vec4 sid = pixelMode ? texelFetch(tId, pixCoord, 0) : texture(tId, vUv);
   float bg = 1.0 - step(0.5 / 255.0, sid.z + sid.w);     // bare paper
   vec3 col = c0.rgb;
   float glow = c0.a;
@@ -517,17 +593,54 @@ void main(){
   dens *= 1.0 - 0.55 * clamp(mist, 0.0, 1.0);
   // Seasons: a small light glowing is not swallowed by its own outline.
   if (uFestive > 0.0) dens *= 1.0 - glow * uFestive * 0.6;
-  g = mix(g, uInk, clamp(e * 1.15, 0.0, 1.0) * dens);
+  if (pixelMode) {
+    if (uNormalHi > 0.0 && bg < 0.5) {
+      g = mix(g, min(vec3(1.0), g * (1.0 + uNormalHi * 1.15) + uTint * (uNormalHi * 0.18)), pixConvex * (1.0 - clamp(mist, 0.0, 1.0)));
+    }
+    vec3 selSilhouette = mix(g * 0.32, uInk, 0.62);
+    vec3 selSeam = mix(g * 0.54, uInk, 0.36);
+    g = mix(g, selSeam, clamp(pixSeam * dens, 0.0, 1.0));
+    g = mix(g, selSilhouette, clamp(pixSil * dens, 0.0, 1.0));
+  } else if (toonMode) {
+    float celSplit = smoothstep(-0.08, 0.12, facing);
+    g *= mix(vec3(0.88, 0.91, 1.04), vec3(1.05, 1.03, 0.98), celSplit);
+    if (uNormalHi > 0.0 && bg < 0.5 && e < 0.25) {
+      float conv = toonConvexAt(vUv, decN(sid));
+      g = mix(g, min(vec3(1.0), g * (1.0 + uNormalHi * 1.25) + uTint * (uNormalHi * 0.18)), conv * (1.0 - clamp(mist, 0.0, 1.0)));
+    }
+    vec3 celInk = mix(g * 0.34, uInk, 0.62);
+    g = mix(g, celInk, smoothstep(0.18, 0.62, e) * dens);
+  } else {
+    g = mix(g, uInk, clamp(e * 1.15, 0.0, 1.0) * dens);
+  }
 
   // Paper grain, after everything: per-pixel tooth, short fibres, soft mottling, the odd fleck.
-  float speck = h1(floor(fc)) - 0.5;
-  float fibre = n2(vec2(fc.x * 0.08 + fc.y * 0.03, fc.y * 0.9 - fc.x * 0.25)) - 0.5;
-  float mott = (n2(fc * 0.011) - 0.5) + 0.6 * (n2(fc * 0.032 + 5.0) - 0.5);
-  float fleck = step(0.9965, h1(floor(fc * 0.5) + 3.1));
-  float grain = speck * 0.05 + fibre * 0.04 + mott * 0.05 - fleck * 0.06;
-  float page = 0.4 + 0.6 * dot(uTint, vec3(0.3333));     // darker paper shows less tooth
-  g += uPaperAmt * grain * mix(0.36, 1.0, bg) * page * (1.0 - glow);
+  if (uPaperAmt > 0.001) {
+    float speck = h1(floor(fc)) - 0.5;
+    float fibre = n2(vec2(fc.x * 0.08 + fc.y * 0.03, fc.y * 0.9 - fc.x * 0.25)) - 0.5;
+    float mott = (n2(fc * 0.011) - 0.5) + 0.6 * (n2(fc * 0.032 + 5.0) - 0.5);
+    float fleck = step(0.9965, h1(floor(fc * 0.5) + 3.1));
+    float grain = speck * 0.05 + fibre * 0.04 + mott * 0.05 - fleck * 0.06;
+    float page = 0.4 + 0.6 * dot(uTint, vec3(0.3333));     // darker paper shows less tooth
+    g += uPaperAmt * grain * mix(0.36, 1.0, bg) * page * (1.0 - glow);
+  }
   oColor = vec4(g, 1.0);
 #endif
+}
+`;
+
+/** Pixel-art upscale pass with sub-texel pan compensation. */
+export const pixelUpscaleFragment = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+in vec2 vUv;
+out vec4 oColor;
+uniform sampler2D tPixel;
+uniform vec2 uUvScale;
+uniform vec2 uUvOffset;
+
+void main(){
+  vec2 uv = clamp(uUvOffset + vUv * uUvScale, vec2(0.0), vec2(1.0));
+  oColor = vec4(texture(tPixel, uv).rgb, 1.0);
 }
 `;

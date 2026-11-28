@@ -674,5 +674,7 @@
   "River town": "Flussstadt",
   "Farming village": "Bauerndorf",
   "Hill town": "Bergstadt",
-  "Garden town": "Gartenstadt"
+  "Garden town": "Gartenstadt",
+  "Render style": "Darstellungsstil",
+  "Style resolution": "Stilauflösung"
 }

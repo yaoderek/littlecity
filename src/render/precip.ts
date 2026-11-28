@@ -40,6 +40,8 @@ export interface PrecipInput {
   eye?: { at: readonly [number, number, number]; forward: readonly [number, number, number] };
   /** Device pixels per CSS pixel now (the quality governor may change it). */
   pixelRatio?: number;
+  /** Low-res pixel upscale factor (0 in watercolor/toon, >= 2 in pixel/diorama mode). */
+  pixelSize?: number;
 }
 
 export interface Precip {
@@ -102,6 +104,10 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
       uView: { value: new THREE.Vector2(1, 1) },
       uPR: { value: pixelRatio },
       uLen: { value: 0.85 },
+      uDensityStep: { value: 1 },
+      uMinHalfWidthTexels: { value: 0 },
+      uMinTrailTexels: { value: 0 },
+      uMinFlakeTexels: { value: 0 },
       uRainCol: { value: new THREE.Vector3() },
       uFlakeCol: { value: new THREE.Vector3() },
       uRimCol: { value: new THREE.Vector3() },
@@ -217,6 +223,12 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
         u.uDrift.value.set(d[0]!, d[1]!);
         u.uView.value.copy(shared.uCanvas.value);
         if (input.pixelRatio !== undefined) u.uPR.value = input.pixelRatio;
+        const pxSize = input.pixelSize ?? 0;
+        const lowRes = pxSize >= 2;
+        u.uDensityStep.value = lowRes ? (pxSize >= 3 ? 3 : 2) : 1;
+        u.uMinHalfWidthTexels.value = lowRes ? 1.05 : 0;
+        u.uMinTrailTexels.value = lowRes ? 2.2 : 0;
+        u.uMinFlakeTexels.value = lowRes ? 1.05 : 0;
         u.uAmount.value = Math.min(1, 0.6 + amount * 0.5);
         u.uRainInk.value = WEATHER.rainInk * (1 - 0.35 * input.night);
         u.uFlakeInk.value = WEATHER.flakeInk;
