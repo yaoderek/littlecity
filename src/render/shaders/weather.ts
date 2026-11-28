@@ -36,6 +36,10 @@ uniform float uSnow;     // 0 rain, 1 snow
 uniform vec2 uView;      // drawing buffer size, pixels
 uniform float uPR;       // device pixels per CSS pixel
 uniform float uLen;      // a rain streak's length, world units
+uniform int uDensityStep;         // deterministic rain thinning step (1 default, 2..3 in pixel mode)
+uniform float uMinHalfWidthTexels; // minimum rain half-width in low-res texels (0 default)
+uniform float uMinTrailTexels;     // minimum rain trail length in low-res texels (0 default)
+uniform float uMinFlakeTexels;     // minimum snow flake radius in low-res texels (0 default)
 in float position;       // the vertex's number (gl_VertexID is not dependable on every GPU)
 
 out vec2 vC;
@@ -73,6 +77,7 @@ void main(){
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vC = corner;
   vA = 0.0;
+  if (uSnow < 0.5 && uDensityStep > 1 && ((slot + gl_InstanceID) % uDensityStep) != 0) return;
   if (r.w >= uKeep) return;
   float H = uTop - uFloor;
   float speed = uSpeed * (0.8 + 0.4 * r.z);
@@ -100,7 +105,7 @@ void main(){
   if (z < uClip.x + 0.04) return;
   float grow = clamp(uFocal / z / 40.0, 1.0, 4.0);
   if (uSnow > 0.5) {
-    float size = (1.2 + 1.8 * r.x * r.x * r.x) * grow;
+    float size = max(uMinFlakeTexels, (1.2 + 1.8 * r.x * r.x * r.x) * grow);
     gl_Position = head + vec4(corner * px * size * head.w, 0.0, 0.0);
   } else {
     vec3 vel = vec3(uDrift.x, -speed, uDrift.y);
@@ -111,10 +116,15 @@ void main(){
     // Across the stroke on the page: its direction on the screen (in pixels), turned a quarter.
     vec2 seen = (head.xy / head.w - tail.xy / tail.w) / px;
     vec2 dir = normalize(seen + vec2(1e-5, 0.0));
+    if (uMinTrailTexels > 0.0 && length(seen) < uMinTrailTexels) {
+      vec2 tailNdc = head.xy / head.w - dir * px * uMinTrailTexels;
+      tail.xy = tailNdc * tail.w;
+    }
     vec2 side = vec2(-dir.y, dir.x) * px;
+    float halfW = max(0.75 * grow, uMinHalfWidthTexels);
     float k = corner.y * 0.5 + 0.5;
     vec4 mid = mix(tail, head, k);
-    gl_Position = mid + vec4(side * corner.x * 0.75 * grow * mid.w, 0.0, 0.0);
+    gl_Position = mid + vec4(side * corner.x * halfW * mid.w, 0.0, 0.0);
     vLin = mix(zq, z, k);
   }
   vA = 0.55 + 0.45 * r.y;
@@ -122,7 +132,7 @@ void main(){
 #endif
   vec2 off;
   if (uSnow > 0.5) {
-    float size = 1.2 + 1.8 * r.x * r.x * r.x;
+    float size = max(uMinFlakeTexels, 1.2 + 1.8 * r.x * r.x * r.x);
     off = corner * px * size;
     gl_Position = vec4(head.xy + off, z, 1.0);
   } else {
@@ -133,9 +143,17 @@ void main(){
     // view's x and y are the page's), turned a quarter.
     vec3 seen = mat3(viewMatrix) * vel;
     vec2 dir = normalize(seen.xy + vec2(1e-5, 0.0));
+    vec2 tailXY = tail.xy;
+    if (uMinTrailTexels > 0.0) {
+      float trailTex = length((head.xy - tail.xy) / px);
+      if (trailTex < uMinTrailTexels) {
+        tailXY = head.xy - dir * px * uMinTrailTexels;
+      }
+    }
     vec2 side = vec2(-dir.y, dir.x) * px;
-    vec2 mid = mix(tail.xy, head.xy, corner.y * 0.5 + 0.5);
-    gl_Position = vec4(mid + side * corner.x * 0.75, mix(dot(q - uZOrigin, uZAxis), z, corner.y * 0.5 + 0.5), 1.0);
+    float halfW = max(0.75, uMinHalfWidthTexels);
+    vec2 mid = mix(tailXY, head.xy, corner.y * 0.5 + 0.5);
+    gl_Position = vec4(mid + side * corner.x * halfW, mix(dot(q - uZOrigin, uZAxis), z, corner.y * 0.5 + 0.5), 1.0);
   }
   vA = 0.55 + 0.45 * r.y;
 }

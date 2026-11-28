@@ -45,6 +45,7 @@ import { download, townFromHash, townPicture } from '@/ui/files';
 import { dressDue, onlyStartingTrees } from '@/ui/growth';
 import { isPhone } from '@/ui/dom';
 import { createInterface, type Interface } from '@/ui/interface';
+import { mountStyleSwitcher, resolveInitialStyleToken } from '@/ui/style-switcher';
 import { loadTown } from '@/world/save';
 import { frameDrawn, slowDevice, startAnalytics, track, townShown } from './analytics';
 import { createAutosave } from './autosave';
@@ -133,10 +134,14 @@ const tiered = (s: GameStart): GameStart => (density === undefined ? s : { ...s,
 const canvas = document.getElementById('town') as HTMLCanvasElement;
 // ?draw=packed or ?draw=plain: how the town's target is laid out (src/render/packed.ts), for the tests.
 const drawParam = params.get('draw');
+const initialStyle = resolveInitialStyleToken(params.get('style'), storage());
 const view = createTownView(canvas, {
   ink: inkParam === 'full' || inkParam === 'half' ? inkParam : 'auto',
   ...(drawParam === 'packed' || drawParam === 'plain' ? { packed: drawParam === 'packed' } : {}),
+  ...(initialStyle ? { style: initialStyle } : {}),
 });
+const styleSwitcher = mountStyleSwitcher(view, { storage: storage() });
+document.body.append(styleSwitcher.element);
 let signals: TownSignals = createSignals(start.world.seed);
 applyCalendar(signals, params.get('season') ?? scn?.season, params.get('weather') ?? scn?.weather, params.get('settle') === '1' || (scn !== undefined && (scn.season !== undefined || scn.weather !== undefined)));
 let life: LifeRuntime = createLife(view.stage, signals);

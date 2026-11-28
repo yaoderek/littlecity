@@ -12,6 +12,7 @@ import type { CellKey } from '@/core/grid';
 import type { Vec3 } from '@/core/mat4';
 import type { LifeStage, Signals } from '@/life/api';
 import type { DressingPlan, ShapePlan, StructureId } from '@/resolve/plan';
+import type { RenderStyleState } from './styles';
 
 /** Orthographic orbit camera. Scenario cameras use the same shape. */
 export interface CameraPose {
@@ -90,6 +91,8 @@ export interface ViewOptions {
    * through Direct3D (Windows). For the tests.
    */
   packed?: boolean;
+  /** Optional initial modular render style id or `'style:variant'` token (default `'watercolor'`). */
+  style?: string;
 }
 
 export interface TownView {
@@ -174,6 +177,10 @@ export interface TownView {
   gpu?(): string;
   /** Changes to a level (an index into quality().levels). */
   setQuality?(level: number): void;
+  /** Active modular render style state (`watercolor`, `pixel`, `toon`). */
+  renderStyle?(): RenderStyleState;
+  /** Switches global visual style in <1 frame with zero geometry rebuild. */
+  setRenderStyle?(styleId: string, variantId?: string | null): RenderStyleState;
 
   /** Match the canvas's CSS size. Call on window resize. */
   resize(width: number, height: number): void;

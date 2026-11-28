@@ -159,3 +159,74 @@ export function samePose(a: CameraPose, b: CameraPose): boolean {
 export function pixelsPerUnit(pose: CameraPose, height: number): number {
   return (height * pose.zoom) / SIZE_Z;
 }
+
+export interface SnappedCameraFrame {
+  /** Orthographic frame whose view-plane origin is quantized to whole low-res texels. */
+  readonly frame: CameraFrame;
+  /** Low-res render target dimensions in texels (includes a 1-texel border around the viewport). */
+  readonly texelWidth: number;
+  readonly texelHeight: number;
+  /** UV scale & offset mapping screen UV [0..1] onto the snapped texel buffer [0..1]. */
+  readonly uvScale: readonly [number, number];
+  readonly uvOffset: readonly [number, number];
+}
+
+/**
+ * Stabilizes orthographic 3D pixel art during continuous camera panning and damping:
+ * snaps the camera's view-plane origin to integer multiples of a low-res texel's world size so
+ * static geometry never crawls or flips across texel centres, and returns the exact sub-texel UV
+ * offset for the final upscale pass so screen positions match `trueFrame` seamlessly.
+ */
+export function snapOrthoFrame(
+  trueFrame: CameraFrame,
+  width: number,
+  height: number,
+  pixelSize: number,
+): SnappedCameraFrame {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const px = Math.max(1, pixelSize);
+  const visTexelsX = safeW / px;
+  const visTexelsY = safeH / px;
+  const texelWidth = Math.max(3, Math.ceil(visTexelsX) + 2);
+  const texelHeight = Math.max(3, Math.ceil(visTexelsY) + 2);
+  const texelWorld = (trueFrame.halfH * 2) / visTexelsY;
+  const { right, up, forward, target } = trueFrame;
+  const parityX = (texelWidth & 1) * 0.5;
+  const parityY = (texelHeight & 1) * 0.5;
+  const camX = dot(target, right);
+  const camY = dot(target, up);
+  const snapX = (Math.round(camX / texelWorld - parityX) + parityX) * texelWorld;
+  const snapY = (Math.round(camY / texelWorld - parityY) + parityY) * texelWorld;
+  const dx = snapX - camX;
+  const dy = snapY - camY;
+  const snappedTarget: Vec3 = [
+    target[0] + right[0] * dx + up[0] * dy,
+    target[1] + right[1] * dx + up[1] * dy,
+    target[2] + right[2] * dx + up[2] * dy,
+  ];
+  const snappedEye: Vec3 = [
+    trueFrame.eye[0] + right[0] * dx + up[0] * dy,
+    trueFrame.eye[1] + right[1] * dx + up[1] * dy,
+    trueFrame.eye[2] + right[2] * dx + up[2] * dy,
+  ];
+  const remX = (camX - snapX) / texelWorld;
+  const remY = (camY - snapY) / texelWorld;
+  const scaleX = visTexelsX / texelWidth;
+  const scaleY = visTexelsY / texelHeight;
+  return {
+    frame: {
+      target: snappedTarget,
+      right,
+      up,
+      forward,
+      eye: snappedEye,
+      halfW: 0.5 * texelWidth * texelWorld,
+      halfH: 0.5 * texelHeight * texelWorld,
+    },
+    texelWidth,
+    texelHeight,
+    uvScale: [scaleX, scaleY],
+    uvOffset: [0.5 - 0.5 * scaleX + remX / texelWidth, 0.5 - 0.5 * scaleY + remY / texelHeight],
+  };
+}

@@ -49,6 +49,7 @@ import {
   project,
   rayAt,
   samePose,
+  snapOrthoFrame,
   zoomPose,
   type CameraFrame,
 } from './camera';
@@ -60,11 +61,12 @@ import { hazy } from './pool';
 import { PoolMesh } from './poolmesh';
 import { createPrecip } from './precip';
 import { registriesFor, type Registries } from './registries';
-import { compositeFragment, paperFragment, screenVertex, skyFragment } from './shaders/composite';
+import { compositeFragment, paperFragment, pixelUpscaleFragment, screenVertex, skyFragment } from './shaders/composite';
 import { packOutputs, unpackFragment, usesDirect3D, type Properties } from './packed';
 import { GROUND_MAP, heightFragment, heightVertex, shadeFragment } from './shaders/ground';
 import { surfaceFragment, surfaceVertex } from './shaders/surface';
 import { SLOT_AIR, SLOT_LIFTED, SLOT_WIDTH, SlotTable } from './slots';
+import { parseRenderStyleToken, resolveRenderStyleState, type RenderStyleState } from './styles';
 import { buildTerrainColumns } from '@/gen/terrain/terrain.gen';
 import { createGroundMotion } from './ground-motion';
 import { itemKind, meshInAir } from './item-kind';
@@ -194,6 +196,10 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
 
   let width = Math.max(1, canvas.clientWidth || canvas.width || 1);
   let height = Math.max(1, canvas.clientHeight || canvas.height || 1);
+  const initialStyleToken = parseRenderStyleToken(opts.style);
+  let activeStyle: RenderStyleState = resolveRenderStyleState(initialStyleToken?.styleId, initialStyleToken?.variantId);
+  const isPixelStyle = (): boolean => activeStyle.effective.pixelSize > 0;
+  const targetLimit = Math.min(4096, renderer.capabilities.maxTextureSize || 4096);
 
   // ── render targets ───────────────────────────────────────────────────────
   // Where the browser draws through Direct3D the town goes into one packed target, split afterwards into
@@ -263,6 +269,45 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     compositeUniforms.tInk.value = inkRT.texture;
     return inkRT;
   };
+  let pixelCompositeRT: THREE.WebGLRenderTarget | null = null;
+  const upscaleUniforms = {
+    tPixel: { value: null as THREE.Texture | null },
+    uUvScale: { value: new THREE.Vector2(1, 1) },
+    uUvOffset: { value: new THREE.Vector2(0, 0) },
+  };
+  const upscaleMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: screenVertex,
+    fragmentShader: pixelUpscaleFragment,
+    uniforms: upscaleUniforms,
+    depthTest: false,
+    depthWrite: false,
+  });
+  let upscaleScene: THREE.Scene | null = null;
+  const ensurePixelTarget = (pw: number, ph: number): THREE.WebGLRenderTarget => {
+    if (!pixelCompositeRT) {
+      pixelCompositeRT = new THREE.WebGLRenderTarget(pw, ph, {
+        type: THREE.UnsignedByteType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+        generateMipmaps: false,
+        colorSpace: THREE.NoColorSpace,
+      });
+      upscaleUniforms.tPixel.value = pixelCompositeRT.texture;
+      upscaleScene = new THREE.Scene().add(screenMesh(upscaleMaterial));
+    } else if (pixelCompositeRT.width !== pw || pixelCompositeRT.height !== ph) {
+      pixelCompositeRT.setSize(pw, ph);
+    }
+    return pixelCompositeRT;
+  };
+  const releasePixelTarget = (): void => {
+    pixelCompositeRT?.dispose();
+    pixelCompositeRT = null;
+    upscaleUniforms.tPixel.value = null;
+  };
 
   // Grounding: the town's heights from straight above, and the shade baked from them (shaders/ground.ts).
   // A soft shade: phones bake it smaller whatever their level.
@@ -312,6 +357,8 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     uPencil: { value: 1 },
     uHatch: { value: 0 },
     uHatchSpacing: { value: 5 },
+    uStyleMode: { value: 0 },
+    uDither: { value: 0 },
     uGlow: { value: 0 },
     uInk: v3(),
     uSand: v3(),
@@ -500,6 +547,8 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     uWobble: { value: 1 },
     uBoil: { value: 0 },
     uPaperAmt: { value: 1 },
+    uStyleMode: { value: 0 },
+    uNormalHi: { value: 0 },
     uInk: v3(),
     uTint: v3(),
     uLift: v3(),
@@ -534,7 +583,16 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       depthTest: false,
       depthWrite: false,
     });
-  const compositeDefines = (): Record<string, number> => (halfInk ? { INK_TEX: 1 } : superSample > 1 ? { FINE_DEPTH: 1 } : {});
+  const compositeDefines = (): Record<string, number> =>
+    isPixelStyle() ? {} : halfInk ? { INK_TEX: 1 } : superSample > 1 ? { FINE_DEPTH: 1 } : {};
+  const syncCompositeDefines = (): void => {
+    compositeMaterial.defines = compositeDefines();
+    compositeMaterial.needsUpdate = true;
+    if (persp) {
+      persp.composite.defines = { ...compositeMaterial.defines, PERSP: 1, ...(revz ? { REVZ: 1 } : {}) };
+      persp.composite.needsUpdate = true;
+    }
+  };
   const compositeMaterial = post(compositeDefines());
   // The half-resolution ink mask shares the uniforms but has its own target size.
   const inkUniforms = { ...compositeUniforms, uOut: { value: new THREE.Vector2(1, 1) }, uPR: { value: 1 } };
@@ -573,9 +631,17 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     blendSrcAlpha: THREE.OneFactor,
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
+  const pixelTargetDims = (): { pw: number; ph: number } => {
+    const pxSize = Math.max(1, activeStyle.effective.pixelSize);
+    const margin = lens === null && activeStyle.effective.snapOrthoTexels ? 2 : 0;
+    const pw = Math.min(targetLimit, Math.max(3, Math.ceil(width / pxSize) + margin));
+    const ph = Math.min(targetLimit, Math.max(3, Math.ceil(height / pxSize) + margin));
+    return { pw, ph };
+  };
   /** Made the first time a ghost is shown (hover is a desktop thing; phones never pay for it). */
   const ghostTarget = (): THREE.WebGLRenderTarget => {
-    const w = Math.max(1, Math.round(width * pixelRatio)), h = Math.max(1, Math.round(height * pixelRatio));
+    const dims = isPixelStyle() ? pixelTargetDims() : { pw: Math.max(1, Math.round(width * pixelRatio)), ph: Math.max(1, Math.round(height * pixelRatio)) };
+    const w = dims.pw, h = dims.ph;
     if (!ghostRT) {
       ghostRT = new THREE.WebGLRenderTarget(w, h, { count: 2, type: THREE.UnsignedByteType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: true, stencilBuffer: false, colorSpace: THREE.NoColorSpace });
       ghostRT.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
@@ -585,6 +651,12 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       ghostUniforms.tDepth.value = ghostRT.depthTexture;
     } else if (ghostRT.width !== w || ghostRT.height !== h) ghostRT.setSize(w, h);
     return ghostRT;
+  };
+  const releaseGhostTarget = (): void => {
+    ghostRT?.depthTexture?.dispose();
+    ghostRT?.dispose();
+    ghostRT = null;
+    ghostUniforms.tColor.value = ghostUniforms.tId.value = ghostUniforms.tDepth.value = null;
   };
 
   // ── fly mode (design section 7): the same materials, drawn for a perspective eye ──
@@ -842,6 +914,15 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
   };
 
   const resizeTargets = (): void => {
+    if (isPixelStyle()) {
+      const { pw, ph } = pixelTargetDims();
+      for (const t of eye ? [town, eye] : [town]) {
+        t.out.setSize(pw, ph);
+        if (t.draw !== t.out) t.draw.setSize(pw, ph);
+      }
+      ensurePixelTarget(pw, ph);
+      return;
+    }
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
     // (1.5 times is not a whole number of pixels on every size.)
@@ -1582,27 +1663,73 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       const sf = seasonFrame(seasonOf(signals), weatherOf(signals));
       const grade = seasonGrade(gradeAt(signals.time), sf);
       wear(lens ? 'fly' : 'orbit');
+      const styleParams = activeStyle.effective;
+      const pixelMode = styleParams.pixelSize > 0;
+      let renderFrame = frame;
+      let lowW = 0;
+      let lowH = 0;
+      if (pixelMode) {
+        if (!lens && styleParams.snapOrthoTexels) {
+          const snapped = snapOrthoFrame(frame, width, height, styleParams.pixelSize);
+          renderFrame = snapped.frame;
+          lowW = Math.min(targetLimit, snapped.texelWidth);
+          lowH = Math.min(targetLimit, snapped.texelHeight);
+          upscaleUniforms.uUvScale.value.set(snapped.uvScale[0], snapped.uvScale[1]);
+          upscaleUniforms.uUvOffset.value.set(snapped.uvOffset[0], snapped.uvOffset[1]);
+          camera.left = -renderFrame.halfW;
+          camera.right = renderFrame.halfW;
+          camera.top = renderFrame.halfH;
+          camera.bottom = -renderFrame.halfH;
+          camera.updateProjectionMatrix();
+          const { right: r, up: u, forward: f, eye: e } = renderFrame;
+          camera.matrix.set(r[0], u[0], -f[0], e[0], r[1], u[1], -f[1], e[1], r[2], u[2], -f[2], e[2], 0, 0, 0, 1);
+          camera.matrixWorldNeedsUpdate = true;
+          camera.updateMatrixWorld(true);
+        } else {
+          const dims = pixelTargetDims();
+          lowW = dims.pw;
+          lowH = dims.ph;
+          const visX = width / Math.max(1, styleParams.pixelSize);
+          const visY = height / Math.max(1, styleParams.pixelSize);
+          upscaleUniforms.uUvScale.value.set(Math.min(1, visX / lowW), Math.min(1, visY / lowH));
+          upscaleUniforms.uUvOffset.value.set(0, 0);
+        }
+        if (town.out.width !== lowW || town.out.height !== lowH) {
+          town.out.setSize(lowW, lowH);
+          if (town.draw !== town.out) town.draw.setSize(lowW, lowH);
+        }
+        if (lens && eye && (eye.out.width !== lowW || eye.out.height !== lowH)) {
+          eye.out.setSize(lowW, lowH);
+          if (eye.draw !== eye.out) eye.draw.setSize(lowW, lowH);
+        }
+        ensurePixelTarget(lowW, lowH);
+      }
+
       const css = pixelsPerUnit(shown, height);
+      const lowCss = pixelMode && !lens ? lowH / Math.max(1e-3, renderFrame.halfH * 2) : css;
       const targetPR = pixelRatio * superSample;
       const su = surfaceUniforms;
       su.uTime.value = seconds;
       su.uSway.value = LOOK.sway;
-      su.uPx.value = css * targetPR;
-      su.uCss.value = css;
-      su.uCamRight.value.set(...frame.right);
-      su.uCamUp.value.set(...frame.up);
-      su.uZOrigin.value.set(...frame.target);
-      su.uZAxis.value.set(...frame.forward).multiplyScalar(2 / (CAMERA_FAR - CAMERA_NEAR));
-      su.uPencil.value = LOOK.pencil;
-      su.uHatch.value = LOOK.hatch;
+      su.uStyleMode.value = styleParams.shaderMode;
+      su.uDither.value = styleParams.ditherStrength;
+      su.uPx.value = pixelMode ? lowCss : css * targetPR;
+      su.uCss.value = pixelMode ? lowCss : css;
+      su.uCamRight.value.set(...renderFrame.right);
+      su.uCamUp.value.set(...renderFrame.up);
+      su.uZOrigin.value.set(...renderFrame.target);
+      su.uZAxis.value.set(...renderFrame.forward).multiplyScalar(2 / (CAMERA_FAR - CAMERA_NEAR));
+      su.uPencil.value = LOOK.pencil * styleParams.pencilScale;
+      su.uHatch.value = LOOK.hatch * styleParams.hatchScale;
       su.uHatchSpacing.value = LOOK.hatchSpacing;
       su.uGlow.value = grade.glow;
-      su.uCanvas.value.set(Math.round(width * pixelRatio), Math.round(height * pixelRatio));
+      if (pixelMode) su.uCanvas.value.set(lowW, lowH);
+      else su.uCanvas.value.set(Math.round(width * pixelRatio), Math.round(height * pixelRatio));
       su.uTint.value.set(...grade.tint);
       su.uLift.value.set(...grade.lift);
 
       su.uSeasonOn.value = sf.on ? 1 : 0;
-      su.uBulbCss.value = css;
+      su.uBulbCss.value = pixelMode ? lowCss : css;
       su.uSeason.value.set(...sf.season);
       su.uTrees.value.set(...sf.trees);
       su.uSnow.value.set(...sf.snow);
@@ -1625,10 +1752,10 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       const pu = paperUniforms;
       pu.uPaper.value.set(...paperOf(sf));
       pu.uInk.value.set(...grade.ink);
-      pu.uEye.value.set(...frame.eye);
-      pu.uRight.value.set(frame.right[0] * frame.halfW, frame.right[1] * frame.halfW, frame.right[2] * frame.halfW);
-      pu.uUp.value.set(frame.up[0] * frame.halfH, frame.up[1] * frame.halfH, frame.up[2] * frame.halfH);
-      pu.uForward.value.set(...frame.forward);
+      pu.uEye.value.set(...renderFrame.eye);
+      pu.uRight.value.set(renderFrame.right[0] * renderFrame.halfW, renderFrame.right[1] * renderFrame.halfW, renderFrame.right[2] * renderFrame.halfW);
+      pu.uUp.value.set(renderFrame.up[0] * renderFrame.halfH, renderFrame.up[1] * renderFrame.halfH, renderFrame.up[2] * renderFrame.halfH);
+      pu.uForward.value.set(...renderFrame.forward);
       pu.uShadow.value = LOOK.slabShadow;
 
       const near = Math.max(LOOK.inkFarPx + 1, LOOK.inkNearPx);
@@ -1638,33 +1765,37 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       const beyond = Math.min(1, Math.max(0.3, css / Math.max(1, LOOK.inkFarPx)));
       const detail = (LOOK.inkDetailFar + (1 - LOOK.inkDetailFar) * closeness) * beyond;
       const cu = compositeUniforms;
-      cu.uOut.value.set(Math.round(width * pixelRatio), Math.round(height * pixelRatio));
-      cu.uPR.value = pixelRatio;
-      const origin = project(frame, [0, 0, 0], width, height);
-      cu.uOrigin.value.set(origin[0], height - origin[1]);
+      cu.uStyleMode.value = styleParams.shaderMode;
+      cu.uNormalHi.value = styleParams.normalHighlight;
+      cu.uOut.value.copy(su.uCanvas.value);
+      cu.uPR.value = pixelMode ? 1 : pixelRatio;
+      const originW = pixelMode ? lowW : width;
+      const originH = pixelMode ? lowH : height;
+      const origin = project(renderFrame, [0, 0, 0], originW, originH);
+      cu.uOrigin.value.set(origin[0], originH - origin[1]);
       cu.uTime.value = seconds;
       cu.uEye.value.copy(pu.uEye.value);
       cu.uRight.value.copy(pu.uRight.value);
       cu.uUp.value.copy(pu.uUp.value);
       cu.uForward.value.copy(pu.uForward.value);
-      cu.uCss.value = css;
+      cu.uCss.value = pixelMode ? lowCss : css;
       // Line weight by zoom. Out at the overview every line is the thin far width. Coming in, the
       // outline grows toward inkWidth; the lines inside a shape follow it to playing zoom and then
       // ease back to inkWidthInner, so a close-up is a pen drawing and not a sticker.
       const outline = (LOOK.inkWidthFar + (LOOK.inkWidth - LOOK.inkWidthFar) * closeness) * Math.max(0.7, beyond);
       const ease = Math.min(1, Math.max(0, (closeness - 0.25) / 0.6));
       const inner = outline + (Math.min(outline, LOOK.inkWidthInner) - outline) * ease * ease * (3 - 2 * ease);
-      cu.uThick.value = outline;
+      cu.uThick.value = outline * styleParams.outlineScale;
       cu.uInner.value = inner / Math.max(1e-3, outline);
       cu.uDepthT.value = LOOK.inkDepth;
       cu.uWeights.value.set(LOOK.inkSilhouette, LOOK.inkSeam * detail, LOOK.inkCrease * detail);
-      cu.uWobble.value = LOOK.wobble;
-      cu.uBoil.value = LOOK.boil;
-      cu.uPaperAmt.value = LOOK.paper;
+      cu.uWobble.value = LOOK.wobble * styleParams.wobbleScale;
+      cu.uBoil.value = styleParams.wobbleScale > 0 ? LOOK.boil : 0;
+      cu.uPaperAmt.value = LOOK.paper * styleParams.paperScale;
       cu.uInk.value.set(...grade.ink);
       cu.uTint.value.set(...grade.tint);
       cu.uLift.value.set(...grade.lift);
-      cu.uSat.value = grade.sat;
+      cu.uSat.value = grade.sat * styleParams.saturationScale;
       cu.uShadeTint.value.set(...grade.shade);
       cu.uChroma.value = grade.chroma;
       cu.uContrast.value = grade.contrast;
@@ -1804,20 +1935,21 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
         renderer.render(unpackScene, postCamera);
       }
       mark('town');
-      if (halfInk) {
+      if (halfInk && !pixelMode) {
         renderer.setRenderTarget(inkTarget());
         renderer.render(inkScene, postCamera);
         mark('ink');
       }
-      renderer.setRenderTarget(null);
+      const compositeTarget = pixelMode ? ensurePixelTarget(lowW, lowH) : null;
+      renderer.setRenderTarget(compositeTarget);
       renderer.render(postScene, postCamera);
       mark('composite');
       const weather = weatherOf(signals);
       if (weather.rain > 0.01 || weather.snow > 0.01) {
-        const at = lens ? lens.eye : frame.target;
+        const at = lens ? lens.eye : renderFrame.target;
         const w = signals.wind(at[0], at[2]);
         const eye = lens ? { eye: { at: lens.eye, forward: lens.forward } } : {};
-        if (precip.update({ pixelRatio, frame, rain: weather.rain, snow: weather.snow, wind: w, grade, night: grade.glow, seconds, dt: Math.max(0, dt), ...eye })) {
+        if (precip.update({ pixelRatio: pixelMode ? 1 : pixelRatio, pixelSize: styleParams.pixelSize, frame: renderFrame, rain: weather.rain, snow: weather.snow, wind: w, grade, night: grade.glow, seconds, dt: Math.max(0, dt), ...eye })) {
           if (reversed) depthBuffer.setReversed(true);
           renderer.render(precip.scene, eyeCamera);
           if (reversed) depthBuffer.setReversed(false);
@@ -1835,8 +1967,13 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
         renderer.setRenderTarget(ghostTarget());
         renderer.clear(true, true, false);
         renderer.render(ghostScene, camera);
-        renderer.setRenderTarget(null);
+        renderer.setRenderTarget(compositeTarget);
         renderer.render(ghostPostScene, postCamera);
+      }
+      if (pixelMode && upscaleScene) {
+        if (pixelCompositeRT) upscaleUniforms.tPixel.value = pixelCompositeRT.texture;
+        renderer.setRenderTarget(null);
+        renderer.render(upscaleScene, postCamera);
       }
       drawCalls = renderer.info.render.calls;
       triangles = renderer.info.render.triangles;
@@ -1844,6 +1981,26 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
 
     stats(): ViewStats {
       return { drawCalls, triangles, rebuildMs, rebuild: { ...lastSpent }, pending: pending.size };
+    },
+    renderStyle: () => activeStyle,
+    setRenderStyle(styleId, variantId) {
+      const nextStyle = resolveRenderStyleState(styleId, variantId);
+      if (nextStyle.styleId === activeStyle.styleId && nextStyle.variantId === activeStyle.variantId) {
+        return activeStyle;
+      }
+      const wasPixel = isPixelStyle();
+      activeStyle = nextStyle;
+      const nowPixel = isPixelStyle();
+      if (wasPixel !== nowPixel) {
+        releaseGhostTarget();
+        if (!nowPixel) {
+          releasePixelTarget();
+          applyCamera();
+        }
+      }
+      resizeTargets();
+      syncCompositeDefines();
+      return activeStyle;
     },
     pending: () => pending.size,
 
@@ -1855,8 +2012,8 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       layers.clear();
       items.clear();
       precip.dispose();
-      ghostRT?.depthTexture?.dispose();
-      ghostRT?.dispose();
+      releaseGhostTarget();
+      releasePixelTarget();
       heightRT.depthTexture?.dispose();
       heightRT.dispose();
       shadeRT.dispose();
@@ -1868,8 +2025,9 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       windTex.dispose();
       noiseTex.dispose();
       screenGeometry.dispose();
-      for (const m of [surfaceMaterial, bareMaterial, moverMaterial, capMaterial, overlayMaterial, paperMaterial, compositeMaterial, inkMaterial, heightMaterial, shadeMaterial, ghostMaterial, ghostComposite]) m.dispose();
-      if (persp) for (const m of Object.values(persp)) m?.dispose();      renderer.dispose();
+      for (const m of [surfaceMaterial, bareMaterial, moverMaterial, capMaterial, overlayMaterial, paperMaterial, compositeMaterial, inkMaterial, heightMaterial, shadeMaterial, ghostMaterial, ghostComposite, upscaleMaterial]) m.dispose();
+      if (persp) for (const m of Object.values(persp)) m?.dispose();
+      renderer.dispose();
     },
   };
   // ── a profiler for the measuring tools (src/fly/testing/judder.mjs) ─────────────────────────────
