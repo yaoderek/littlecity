@@ -51,6 +51,7 @@ import { raidsOf } from '@/life/raid/raids';
 import { attachPointer } from './pointer';
 import { createStepper } from './stepper';
 import { createTray, type Tray } from './tray';
+import { createCloudDrawing, type CloudDrawingHost } from './cloud-drawing';
 import { INPUT } from '@/style/input';
 import { setKindNames, t, type Lang } from '@/i18n';
 
@@ -72,6 +73,7 @@ export interface InterfaceHost {
     scrubYear?(year: number): void;
     readonly weatherHolding: WeatherHold;
     holdWeather(mode: WeatherHold): void;
+    clouds?: CloudDrawingHost;
   };
   /** Draws a frame right now (the postcard copies the canvas straight after). */
   renderNow(): void;
@@ -596,6 +598,7 @@ export function createInterface(host: InterfaceHost): Interface {
       showSeasons();
     },
   });
+  if (host.seasons?.clouds) weatherSlider.el.append(createCloudDrawing(host.seasons.clouds));
   const sliders = [timeSlider, seasonSlider, weatherSlider];
   const openSlider = (which: typeof timeSlider, button: HTMLElement): void => {
     for (const s of sliders) if (s !== which) s.close();

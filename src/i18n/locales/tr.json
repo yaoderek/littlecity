@@ -674,5 +674,18 @@
   "River town": "Nehir kasabası",
   "Farming village": "Çiftçi köyü",
   "Hill town": "Tepe kasabası",
-  "Garden town": "Bahçe kasabası"
+  "Garden town": "Bahçe kasabası",
+  "Draw a cloud outline": "Bulut taslağı çiz",
+  "Choose a cloud": "Bir bulut seç",
+  "Cloud {number}": "Bulut {number}",
+  "Restore cloud": "Bulutu sıfırla",
+  "Draw clouds": "Bulut çiz",
+  "Cloud layer": "Bulut katmanı",
+  "Low layer": "Alçak",
+  "Mid layer": "Orta",
+  "High layer": "Yüksek",
+  "Add cloud": "+ Bulut ekle",
+  "Delete cloud": "Bulutu sil",
+  "Sketch any stroke or loop to shape this cloud.": "Bu bulutu şekillendirmek için herhangi bir çizgi veya biçim çiz.",
+  "Draw a slightly longer stroke.": "Biraz daha uzun bir çizgi çiz."
 }

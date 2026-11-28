@@ -674,5 +674,18 @@
   "River town": "Ville fluviale",
   "Farming village": "Village agricole",
   "Hill town": "Ville perchée",
-  "Garden town": "Ville-jardin"
+  "Garden town": "Ville-jardin",
+  "Draw a cloud outline": "Dessiner le contour d’un nuage",
+  "Choose a cloud": "Choisir un nuage",
+  "Cloud {number}": "Nuage {number}",
+  "Restore cloud": "Rétablir le nuage",
+  "Draw clouds": "Dessiner les nuages",
+  "Cloud layer": "Couche nuageuse",
+  "Low layer": "Basse",
+  "Mid layer": "Moyenne",
+  "High layer": "Haute",
+  "Add cloud": "+ Ajouter",
+  "Delete cloud": "Supprimer",
+  "Sketch any stroke or loop to shape this cloud.": "Esquissez un trait ou une forme pour créer ce nuage.",
+  "Draw a slightly longer stroke.": "Tracez un trait un peu plus long."
 }

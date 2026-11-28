@@ -674,5 +674,18 @@
   "River town": "Flussstadt",
   "Farming village": "Bauerndorf",
   "Hill town": "Bergstadt",
-  "Garden town": "Gartenstadt"
+  "Garden town": "Gartenstadt",
+  "Draw a cloud outline": "Wolkenkontur zeichnen",
+  "Choose a cloud": "Wolke auswählen",
+  "Cloud {number}": "Wolke {number}",
+  "Restore cloud": "Wolke zurücksetzen",
+  "Draw clouds": "Wolken zeichnen",
+  "Cloud layer": "Wolkenschicht",
+  "Low layer": "Tiefe Schicht",
+  "Mid layer": "Mittlere Schicht",
+  "High layer": "Hohe Schicht",
+  "Add cloud": "+ Wolke",
+  "Delete cloud": "Wolke löschen",
+  "Sketch any stroke or loop to shape this cloud.": "Zeichne einen Strich oder eine Form für diese Wolke.",
+  "Draw a slightly longer stroke.": "Zeichne einen etwas längeren Strich."
 }

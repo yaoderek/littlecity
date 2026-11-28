@@ -1,0 +1,86 @@
+.lc-cloud-drawing {
+  color: var(--lc-ink);
+  font-size: 12px;
+  padding: 4px 2px 2px;
+}
+.lc-cloud-drawing summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  padding-block: 5px;
+  font-weight: 600;
+}
+.lc-cloud-count {
+  opacity: 0.65;
+  font-weight: 500;
+  font-size: 11px;
+}
+.lc-cloud-controls,
+.lc-cloud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+}
+.lc-cloud-controls select {
+  font: inherit;
+  color: inherit;
+  background: var(--lc-card);
+  border: 1px solid var(--lc-ink);
+  border-radius: 7px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+.lc-cloud-controls select:first-child {
+  flex: 1 1 auto;
+}
+.lc-cloud-btn {
+  flex: 1 1 0;
+  font: inherit;
+  color: inherit;
+  background: var(--lc-card);
+  border: 1px solid var(--lc-ink);
+  border-radius: 7px;
+  padding: 4px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lc-cloud-btn:hover:not(:disabled) {
+  background: var(--lc-hover, rgba(58, 47, 42, 0.08));
+}
+.lc-cloud-add {
+  font-weight: 600;
+}
+.lc-cloud-delete:hover:not(:disabled) {
+  background: rgba(196, 72, 58, 0.14);
+}
+.lc-cloud-btn:disabled,
+.lc-cloud-controls select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.lc-cloud-drawing canvas {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(72px, 19dvh, 145px);
+  margin-top: 2px;
+  background: linear-gradient(180deg, #c8dbe8 0%, #dce7ee 100%);
+  border: 1px solid var(--lc-shadow);
+  border-radius: 9px 8px 10px 7px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.lc-cloud-hint {
+  margin: 5px 0 0;
+  opacity: 0.8;
+}
+@media (pointer: coarse) {
+  .lc-cloud-drawing summary,
+  .lc-cloud-controls select,
+  .lc-cloud-btn {
+    min-height: 40px;
+    box-sizing: border-box;
+  }
+}

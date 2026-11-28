@@ -671,5 +671,18 @@
   "River town": "川の町",
   "Farming village": "農村",
   "Hill town": "丘の町",
-  "Garden town": "庭の町"
+  "Garden town": "庭の町",
+  "Draw a cloud outline": "雲の輪郭を描く",
+  "Choose a cloud": "雲を選ぶ",
+  "Cloud {number}": "雲 {number}",
+  "Restore cloud": "雲の形を元に戻す",
+  "Draw clouds": "雲を描く",
+  "Cloud layer": "雲の高さ",
+  "Low layer": "低層",
+  "Mid layer": "中層",
+  "High layer": "高層",
+  "Add cloud": "+ 雲を追加",
+  "Delete cloud": "雲を削除",
+  "Sketch any stroke or loop to shape this cloud.": "ひと筆や輪郭を自由に描くと水彩雲になります。",
+  "Draw a slightly longer stroke.": "もう少し長めに描いてみてください。"
 }

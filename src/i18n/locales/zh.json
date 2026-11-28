@@ -671,5 +671,18 @@
   "River town": "河边小镇",
   "Farming village": "农家小村",
   "Hill town": "山丘小镇",
-  "Garden town": "花园小镇"
+  "Garden town": "花园小镇",
+  "Draw a cloud outline": "绘制云朵轮廓",
+  "Choose a cloud": "选择云朵",
+  "Cloud {number}": "第 {number} 团云",
+  "Restore cloud": "恢复默认云形",
+  "Draw clouds": "手绘云朵",
+  "Cloud layer": "云层高度",
+  "Low layer": "低层",
+  "Mid layer": "中层",
+  "High layer": "高层",
+  "Add cloud": "+ 新增云",
+  "Delete cloud": "删除云",
+  "Sketch any stroke or loop to shape this cloud.": "随手画一笔或圈出形状，松手即成水彩云。",
+  "Draw a slightly longer stroke.": "稍微画长一点就能识别成云。"
 }

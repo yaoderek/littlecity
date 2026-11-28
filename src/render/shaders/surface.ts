@@ -20,6 +20,7 @@
 // in `pattern()` below, add a swatch to scenarios/look/look-swatches and a
 // line to docs/swarm/ART.md.
 
+import { CLOUD_FRAGMENT } from './cloud';
 import { SEASON_FRAGMENT, SEASON_VERTEX } from './season';
 
 export const NOISE = /* glsl */ `
@@ -53,6 +54,9 @@ uniform float uSway;
 uniform float uZStep;     // the coplanar tie-break: one level, in clip-space depth
 uniform vec3 uZOrigin;    // depth, worked out near the numbers it works on: the camera's target ...
 uniform vec3 uZAxis;      // ... and the way it looks, over half the depth range
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform float uCloudOverview;
 uniform float uBulbCss;   // Seasons: CSS pixels per world unit, for the bulbs' least size
 #ifdef PERSP
 uniform float uFocal;     // fly mode: CSS pixels per world unit at a distance of one
@@ -68,6 +72,9 @@ flat out float vPat;
 flat out vec2 vId;
 flat out vec3 vOrigin;   // the slot's origin in the world (a glow centre)
 flat out float vCut;     // EDGECUT: 1 if this is cut off at the edge of the map (2: and its cross-section filled)
+#ifdef OVERLAY
+out vec2 vCloud;
+#endif
 #ifdef PERSP
 // Fly mode: the distance along the view (uZOrigin is the eye, uZAxis the unit forward), interpolated
 // exactly (it is affine in the world) and written as the fragment's depth; and the tie-break level.
@@ -93,6 +100,12 @@ void main(){
     vOrigin = vec3(r0.w, r1.w, r2.w);
     p = vec3(dot(r0.xyz, position) + r0.w, dot(r1.xyz, position) + r1.w, dot(r2.xyz, position) + r2.w);
     n = vec3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+#ifdef OVERLAY
+    if (abs(color.a * 255.0 - 28.0) < 0.5 && params.z > 0.5 && params.w <= 0.0) {
+      p = vOrigin + uCamRight * (position.x * r0.x) + uCamUp * (position.y * r1.y);
+      n = cross(uCamRight, uCamUp);
+    }
+#endif
   }
   float pat = color.a * 255.0;
   // The AIRBORNE bit (src/gen/airborne.ts) only matters to the grounding picture.
@@ -113,6 +126,10 @@ void main(){
   if (!ghost || beam) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #elif defined(OVERLAY)
   if (!beam || ghost) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (abs(pat - 28.0) < 0.5 && params.z > 0.5 && params.w <= 0.0 && uCloudOverview < 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;
+  }
+  vCloud = position.xy;
 #else
   if (beam || ghost) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 #endif
@@ -245,6 +262,7 @@ uniform vec3 uTint;
 uniform vec3 uLift;
 #endif
 #ifdef OVERLAY
+in vec2 vCloud;
 out vec4 oColor;
 #else
 layout(location = 0) out vec4 oColor;
@@ -253,6 +271,10 @@ layout(location = 1) out vec4 oId;
 
 ${NOISE}
 ${COLOR}
+
+#ifdef OVERLAY
+${CLOUD_FRAGMENT}
+#endif
 
 // The scale of the page at this fragment. The orbit camera has one for the whole picture; the fly
 // camera's falls off with distance, so patterns, hatching and fading follow each surface's own size on screen.
@@ -466,7 +488,7 @@ void main(){
   // (a fan of twenty) round a hair nearer: a dark star of streaks over the sea that flickers as they drift.
   // Written as the far plane it passes the overlay's depth test wherever nothing nearer has been drawn,
   // as before, and never stops another from drawing. Puffs and beams keep their depth.
-  gl_FragDepth = pat == 28 && vParams.w > 0.0 ? 1.0 : gl_FragCoord.z;
+  gl_FragDepth = pat == 28 && (vParams.w > 0.0 || vParams.z > 0.5) ? 1.0 : gl_FragCoord.z;
 #endif
   vec3 vn = normalize(vVN);
   if (pat == 28) {
@@ -495,12 +517,12 @@ void main(){
     // colour (warm stone stays warm stone): nearly black, so the wash scales the page down rather
     // than mixing grey into it.
     if (vParams.w > 0.0) c = toSrgb(base) * uTint * 0.18;
-    // Param c > 0.5: a cloud, whose wash is edged with a soft graphite line where it thins.
+    // Param c > 0.5: a perimeter cloud painted with wet watercolour wash (or custom hand-drawn SDF silhouette).
     if (vParams.z > 0.5 && vParams.w <= 0.0) {
-      float rim = smoothstep(0.04, 0.16, face) * (1.0 - smoothstep(0.18, 0.42, face));
-      float line = rim * (0.55 + 0.45 * n2(spx * 0.05 + 3.0));
-      c = mix(c, toSrgb(uInk) * uTint, line * 0.55);
-      a = max(a, line * 0.5 * max(vParams.x, 0.0) * 1.6);
+      vec4 wash = cloudWash(vCloud, uTime, c, vParams, grain);
+      a = wash.a;
+      if (a < 0.004) discard;
+      c = wash.rgb;
     }
     oColor = vec4(c * a, a);
   } else if (vParams.w < -0.5) {

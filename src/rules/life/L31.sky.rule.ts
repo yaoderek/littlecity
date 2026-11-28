@@ -1,15 +1,16 @@
-// L31 · tier 3 · Clouds, and L30 · tier 3 · the far balloon (town-wide).
-// Three clouds drift over the paper with the wind, dragging soft shadows
-// across the island (src/life/sky/cloud.behaviour.ts); now and then a
-// hot-air balloon drifts across far behind the island
-// (src/life/sky/balloon.behaviour.ts). Every town has its sky, even an
-// empty one: they are free-roaming actors named by their index.
+// L31 · tier 3 · Layered clouds, and L30 · tier 3 · the far balloon (town-wide).
+// Emits a pool of up to MAX_CLOUDS cloud slots (active slots are controlled by the
+// cloud deck, supporting dynamic add/delete and multi-layer drift lifecycles).
 
 import { key } from '@/core/grid';
 import { hash } from '@/core/rand';
 import { defineRule } from '@/resolve/engine/api';
 
-export const CLOUDS = 3;
+/** Maximum simultaneous clouds (slots 0 .. MAX_CLOUDS - 1). */
+export const MAX_CLOUDS = 24;
+/** Initial active clouds when starting a fresh sky. */
+export const CLOUD_COUNT = 6;
+export const CLOUDS = CLOUD_COUNT;
 
 export default defineRule<{ kind: 'cloud' | 'balloon'; index: number }>({
   id: 'L31.sky',
@@ -17,10 +18,14 @@ export default defineRule<{ kind: 'cloud' | 'balloon'; index: number }>({
   tier: 3,
   priority: 690,
   townWide: true,
-  about: 'Reads: nothing. Emits: three clouds and one far balloon, free-roaming.',
+  about: 'Reads: nothing. Emits: layered cloud pool slots and one far balloon.',
   find() {
     type Sky = { anchor: number; key: string; data: { kind: 'cloud' | 'balloon'; index: number } };
-    const out: Sky[] = Array.from({ length: CLOUDS }, (_, index) => ({ anchor: key(0, 0, 0), key: `c${index}`, data: { kind: 'cloud', index } }));
+    const out: Sky[] = Array.from({ length: MAX_CLOUDS }, (_, index) => ({
+      anchor: key(0, 0, 0),
+      key: `c${index}`,
+      data: { kind: 'cloud', index },
+    }));
     out.push({ anchor: key(0, 0, 0), key: 'balloon', data: { kind: 'balloon', index: 0 } });
     return out;
   },

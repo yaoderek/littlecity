@@ -52,6 +52,7 @@ import {
   zoomPose,
   type CameraFrame,
 } from './camera';
+import { createCloudAtlas } from './cloud-atlas';
 import { gradeAt } from './grade';
 import { qualityLevels, type Quality } from './quality';
 import { buildWithin, oldestFirst, REBUILD_BUDGET_MS, sameAnchors, sameKeys } from './rebuild-budget';
@@ -263,6 +264,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     compositeUniforms.tInk.value = inkRT.texture;
     return inkRT;
   };
+  const cloudAtlas = createCloudAtlas();
 
   // Grounding: the town's heights from straight above, and the shade baked from them (shaders/ground.ts).
   // A soft shade: phones bake it smaller whatever their level.
@@ -312,6 +314,11 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     uPencil: { value: 1 },
     uHatch: { value: 0 },
     uHatchSpacing: { value: 5 },
+    uCloudOverview: { value: 1 },
+    tCloudShapes: { value: cloudAtlas.texture },
+    uCloudShapes: { value: cloudAtlas.active },
+    uCloudShapeSize: { value: cloudAtlas.size },
+    uCloudFlash: { value: 0 },
     uGlow: { value: 0 },
     uInk: v3(),
     uSand: v3(),
@@ -1585,6 +1592,9 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       const css = pixelsPerUnit(shown, height);
       const targetPR = pixelRatio * superSample;
       const su = surfaceUniforms;
+      // Keep the clouds visible across the sky and gently fade when zooming right into street level.
+      su.uCloudOverview.value = (1 - THREE.MathUtils.smoothstep(shown.zoom, 2.2, 3.6)) * (lens?.flat ?? 1);
+      su.uCloudFlash.value = 0;
       su.uTime.value = seconds;
       su.uSway.value = LOOK.sway;
       su.uPx.value = css * targetPR;
@@ -1845,6 +1855,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     stats(): ViewStats {
       return { drawCalls, triangles, rebuildMs, rebuild: { ...lastSpent }, pending: pending.size };
     },
+    setCloudOutline: cloudAtlas.set,
     pending: () => pending.size,
 
     dispose() {
@@ -1866,6 +1877,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       inkRT?.dispose();
       slotTex.dispose();
       windTex.dispose();
+      cloudAtlas.texture.dispose();
       noiseTex.dispose();
       screenGeometry.dispose();
       for (const m of [surfaceMaterial, bareMaterial, moverMaterial, capMaterial, overlayMaterial, paperMaterial, compositeMaterial, inkMaterial, heightMaterial, shadeMaterial, ghostMaterial, ghostComposite]) m.dispose();
