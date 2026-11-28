@@ -671,5 +671,18 @@
   "River town": "강변 마을",
   "Farming village": "농촌 마을",
   "Hill town": "언덕 마을",
-  "Garden town": "정원 마을"
+  "Garden town": "정원 마을",
+  "Draw a cloud outline": "구름 윤곽 그리기",
+  "Choose a cloud": "구름 선택",
+  "Cloud {number}": "구름 {number}",
+  "Restore cloud": "구름 원래대로",
+  "Draw clouds": "구름 그리기",
+  "Cloud layer": "구름 층",
+  "Low layer": "저층",
+  "Mid layer": "중층",
+  "High layer": "고층",
+  "Add cloud": "+ 구름 추가",
+  "Delete cloud": "구름 삭제",
+  "Sketch any stroke or loop to shape this cloud.": "선이나 모양을 자유롭게 그리면 수채화 구름이 됩니다.",
+  "Draw a slightly longer stroke.": "조금 더 길게 그려 주세요."
 }

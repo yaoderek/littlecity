@@ -35,6 +35,7 @@ import { mischiefOf } from '@/life/mischief/director';
 import { raidsOf } from '@/life/raid/raids';
 import { applyCalendar } from '@/life/season';
 import { createSignals, type TownSignals } from '@/life/signals';
+import { cloudDeck } from '@/life/sky/cloud-shapes';
 import { createTownView, type CameraPose } from '@/render/index';
 import { createGovernor, deviceLevel, startLevel } from '@/render/quality';
 import { createPace } from './pace';
@@ -137,6 +138,10 @@ const view = createTownView(canvas, {
   ink: inkParam === 'full' || inkParam === 'half' ? inkParam : 'auto',
   ...(drawParam === 'packed' || drawParam === 'plain' ? { packed: drawParam === 'packed' } : {}),
 });
+cloudDeck.load(storage());
+for (const entry of cloudDeck.list()) {
+  if (entry.outline) view.setCloudOutline?.(entry.slot, entry.outline);
+}
 let signals: TownSignals = createSignals(start.world.seed);
 applyCalendar(signals, params.get('season') ?? scn?.season, params.get('weather') ?? scn?.weather, params.get('settle') === '1' || (scn !== undefined && (scn.season !== undefined || scn.weather !== undefined)));
 let life: LifeRuntime = createLife(view.stage, signals);
@@ -340,6 +345,38 @@ ui = createInterface({
       return signals.weatherHolding;
     },
     holdWeather: (mode) => signals.holdWeather(mode),
+    clouds: {
+      list: () => cloudDeck.list(),
+      add(layer) {
+        const created = cloudDeck.add(layer);
+        if (!created) return null;
+        view.setCloudOutline?.(created.slot, null);
+        cloudDeck.save(storage());
+        return created;
+      },
+      remove(id) {
+        const existing = cloudDeck.byId(id);
+        if (!existing || !cloudDeck.remove(id)) return false;
+        view.setCloudOutline?.(existing.slot, null);
+        cloudDeck.save(storage());
+        return true;
+      },
+      setLayer(id, layer) {
+        if (!cloudDeck.setLayer(id, layer)) return false;
+        cloudDeck.save(storage());
+        return true;
+      },
+      setOutline(id, outline) {
+        const entry = cloudDeck.byId(id);
+        if (!entry) return false;
+        if (outline !== null && !view.setCloudOutline?.(entry.slot, outline)) return false;
+        if (outline === null) view.setCloudOutline?.(entry.slot, null);
+        const updated = cloudDeck.setOutline(id, outline);
+        if (!updated) return false;
+        cloudDeck.save(storage());
+        return true;
+      },
+    },
   },
   renderNow: render,
   homeCamera,

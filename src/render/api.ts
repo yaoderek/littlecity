@@ -11,6 +11,7 @@
 import type { CellKey } from '@/core/grid';
 import type { Vec3 } from '@/core/mat4';
 import type { LifeStage, Signals } from '@/life/api';
+import type { CloudOutline } from '@/life/sky/cloud-shapes';
 import type { DressingPlan, ShapePlan, StructureId } from '@/resolve/plan';
 
 /** Orthographic orbit camera. Scenario cameras use the same shape. */
@@ -174,6 +175,8 @@ export interface TownView {
   gpu?(): string;
   /** Changes to a level (an index into quality().levels). */
   setQuality?(level: number): void;
+  /** Replaces one perimeter cloud's silhouette, or restores its procedural outline. */
+  setCloudOutline?(index: number, outline: CloudOutline | null): boolean;
 
   /** Match the canvas's CSS size. Call on window resize. */
   resize(width: number, height: number): void;

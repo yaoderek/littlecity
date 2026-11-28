@@ -674,5 +674,18 @@
   "River town": "Cidade ribeirinha",
   "Farming village": "Vilarejo agrícola",
   "Hill town": "Cidade na colina",
-  "Garden town": "Cidade de jardins"
+  "Garden town": "Cidade de jardins",
+  "Draw a cloud outline": "Desenhe o contorno de uma nuvem",
+  "Choose a cloud": "Escolha uma nuvem",
+  "Cloud {number}": "Nuvem {number}",
+  "Restore cloud": "Restaurar nuvem",
+  "Draw clouds": "Desenhar nuvens",
+  "Cloud layer": "Camada da nuvem",
+  "Low layer": "Baixa",
+  "Mid layer": "Média",
+  "High layer": "Alta",
+  "Add cloud": "+ Nova nuvem",
+  "Delete cloud": "Excluir nuvem",
+  "Sketch any stroke or loop to shape this cloud.": "Desenhe qualquer traço ou forma para moldar esta nuvem.",
+  "Draw a slightly longer stroke.": "Faça um traço um pouco mais longo."
 }

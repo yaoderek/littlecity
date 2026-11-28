@@ -13,7 +13,6 @@ import { definePart } from '@/gen/api';
 import { airborne, MIST } from '@/gen/airborne';
 import { PATTERN, type PatternId } from '@/gen/mesh';
 import { PALETTE } from '@/style/palette';
-import { mistPuff } from '../kit';
 
 const STRIPES = [[PALETTE.red, PALETTE.yellow], [PALETTE.glass, PALETTE.white], [PALETTE.pink, PALETTE.white]] as const;
 
@@ -30,7 +29,11 @@ export const cloud = definePart({
       }
       return { mesh: b.build(), animated: true };
     }
-    mistPuff(b, Math.abs(Math.round(item.params?.look ?? 0)));
+    // Full [-1, 1] billboard sheet so cloudWash() and hand-drawn SDF silhouettes never clip against a polygon rim.
+    b.setColor(PALETTE.white).setPattern(MIST).setInk('mist');
+    b.quad([-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], {
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]],
+    });
     return { mesh: b.build(), animated: true };
   },
 });
