@@ -122,6 +122,8 @@ export interface TownView {
   getCamera(): CameraPose;
   /** Sets any part of the pose (values are clamped). */
   setCamera(pose: Partial<CameraPose>): void;
+  /** Select one landmark for roof-off observation, 0 restores all roofs. */
+  setLandmarkInterior?(style:number):void;
   /** Turns the camera by degrees. */
   orbit(dYaw: number, dPitch: number): void;
   /** Slides the target so the picture moves by this many CSS pixels. */

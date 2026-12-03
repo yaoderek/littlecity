@@ -17,7 +17,8 @@
 // Reads: tags (shop:cafe), facades, clearways. Claims: the table's floor
 // slot, and one table per cell.
 
-import { neighbor, NO_CELL, type CellKey, type Dir4 } from '@/core/grid';
+import { neighbor, NO_CELL,keyX,keyZ, type CellKey, type Dir4 } from '@/core/grid';
+import { isBrandVenue } from '@/core/animal-layout';
 import { hash } from '@/core/rand';
 import { defineRule, slot, type Candidate } from '@/resolve/engine/api';
 import { facades } from '@/resolve/facts/facades.fact';
@@ -39,6 +40,7 @@ export default defineRule<{ pos: CellPos }>({
     const out: Candidate<{ pos: CellPos }>[] = [];
     for (const [id, tags] of plan.tags) {
       if (!tags.has('shop:cafe')) continue;
+      const venue=plan.structures.get(id);if(venue&&isBrandVenue(plan.world.seed,plan.world.blocks.get(venue.cells[0]!)?.style??0,venue.cells.map(k=>({x:keyX(k),z:keyZ(k)}))))continue;
       const spots: { cell: CellKey; pos: CellPos }[] = [];
       const seen = new Set<CellKey>();
       for (const fc of all.byStructure.get(id) ?? []) {

@@ -12,7 +12,8 @@
 // from the edge of the map. Two boats never share the water: their
 // moorings are at least two columns apart.
 
-import { columnIndex, DIR4, inColumnBounds, keyX, keyY, keyZ, SIZE_X, SIZE_Z, type CellKey, type Dir4 } from '@/core/grid';
+import { columnIndex, DIR4, inColumnBounds, key, keyX, keyY, keyZ, SIZE_X, SIZE_Z, type CellKey, type Dir4 } from '@/core/grid';
+import { HARBOR } from '@/core/animal-layout';
 import { hash, rand } from '@/core/rand';
 import { defineRule, slot, type Candidate } from '@/resolve/engine/api';
 import { socketsOfType } from '@/resolve/facts/plan-index.fact';
@@ -64,6 +65,7 @@ export default defineRule<Berth>({
       if (s.structure === undefined || s.dir === undefined) continue;
       const [dx, dz] = DIR4[s.dir]!;
       const x = keyX(s.cell), z = keyZ(s.cell);
+      if(facts.seed===1984&&HARBOR.cells.every(([a,b])=>facts.kinds.get(key(a,0,b))==='dock')&&HARBOR.cells.some(([a,b])=>x===a&&z===b))continue;
       // It fits: the water in front and the column beyond are open, and a boat could get there from the edge.
       if (!freeWater(facts, x + dx, z + dz) || !freeWater(facts, x + 2 * dx, z + 2 * dz)) continue;
       if (!reach[columnIndex(x + dx, z + dz)] && !river(x + dx, z + dz)) continue;

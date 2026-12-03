@@ -202,11 +202,13 @@ export interface PropVocab {
   'awning': true;
   'awning/striped': true;
   'awning/plain': true;
+  'awning.compact': number;
   'awning.color': number; //       palette index into the awning ramp
 
   // D07. At a 'sign-bracket' socket. Swings (L29).
   'hanging-sign': true;
   'hanging-sign.shop': ShopType;
+  'hanging-sign.compact': number;
 
   // D09. At a 'window' socket.
   'flower-box': true;

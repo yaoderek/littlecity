@@ -36,8 +36,8 @@ export const PEOPLE = defineStyle(
   'people',
   {
     /** Resident cap (L21): desktop, and a phone-sized viewport. */
-    cap: 60,
-    capPhone: 30,
+    cap: 12,
+    capPhone: 8,
     /** A viewport whose shorter side is under this many CSS pixels counts as a phone. */
     phoneSide: 500,
     /** Cells per house resident: ceil(cells ÷ this). */
@@ -48,7 +48,7 @@ export const PEOPLE = defineStyle(
     /** Children are this much faster (they run). */
     childSpeed: 1.6,
     /** Share of residents who are children (L28). */
-    children: 0.15,
+    children: 0.08,
     /** How far right of the line through the cell centres a walker keeps (so two-way traffic passes). */
     lane: 0.11,
     /** The same where a post stands on the boundary crossed, or something stands in the middle of the cell. */
@@ -117,10 +117,10 @@ export const PERSON = defineStyle(
   'person',
   {
     /** Adult height to the top of the head in world units (hair and hats add a little), and a child's share of it. */
-    height: 0.46,
+    height: 0.58,
     child: 0.7,
     /** Head radius for a figure 0.42 tall (it scales with `height`): big for the body, as in the reference drawings. */
-    head: 0.078,
+    head: 0.09,
     /** Steps per cell walked (one step = one leg swing). */
     stepsPerCell: 5,
     /** Leg and arm swing at full stride, radians. */

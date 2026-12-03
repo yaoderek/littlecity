@@ -51,13 +51,14 @@ export interface Music {
   readonly started: boolean;
   /** The piece playing, or the one waiting to play after the pause: its number, from 0. */
   readonly track: number;
+  setAtmosphere(scale:number):void;
   dispose(): void;
 }
 
 export function createMusic(urls: readonly string[] = PIECES.map((name) => `${import.meta.env.BASE_URL}music/${name}.mp3`), random: () => number = Math.random): Music {
   /** The slider's level, and the level in use: nothing while the menu's Sound switch is off. */
   let level = readVolume(MUSIC_VOLUME_KEY, MUSIC_VOLUME_DEFAULT);
-  let muted = !soundOn();
+  let muted = !soundOn(),atmosphere=1;
   let volume = muted ? 0 : level;
   let element: HTMLAudioElement | null = null;
   let gain: GainNode | null = null;
@@ -136,7 +137,7 @@ export function createMusic(urls: readonly string[] = PIECES.map((name) => `${im
   /** The slider moved, or the Sound switch was flipped: the level in use follows. */
   const apply = (): void => {
     const was = volume;
-    volume = muted ? 0 : level;
+    volume = muted ? 0 : level*atmosphere;
     if (volume <= 0) {
       setLevel(0.2);
       element?.pause();
@@ -177,6 +178,7 @@ export function createMusic(urls: readonly string[] = PIECES.map((name) => `${im
     get track() {
       return track;
     },
+    setAtmosphere(scale){const next=Math.max(0,Math.min(1,scale));if(next!==atmosphere){atmosphere=next;apply();}},
     dispose() {
       window.removeEventListener('pointerdown', gesture);
       window.removeEventListener('keydown', gesture);

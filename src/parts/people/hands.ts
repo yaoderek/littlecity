@@ -19,6 +19,7 @@
 // HAND_REACH long; aimArm turns it to point at a target (the hand lands on
 // the target when it is in reach, and as near as it can get when not).
 
+import {TRAY_GRIPS} from './tray-hold';
 import type { Vec3 } from '@/core/mat4';
 import type { Hold, Load } from './loads';
 import type { Rig } from './person';
@@ -174,6 +175,7 @@ export function loadGrips(hold: Hold, at: Vec3): { R: Vec3 | null; L: Vec3 | nul
     case 'head':
       // Balanced on the head, both hands free (the arms are too short to reach a basket up there).
       return { R: null, L: null };
+    case 'tray': return {R:TRAY_GRIPS[0],L:TRAY_GRIPS[1]};
     case 'high':
       // On the flat of the hand, up at the shoulder.
       return { R: [x - 0.005, y - 0.008, z - 0.01], L: null };
@@ -235,7 +237,7 @@ export const JUGGLE: Readonly<Record<string, [Vec3, Vec3]>> = {
 /** Tools held at the chest in both arms (the L23 miller's sack, the baker's tray): where the hands go. */
 export const CHEST_TOOLS: Readonly<Record<string, [Vec3, Vec3]>> = {
   sack: [[0.05, 0.2, 0.085], [-0.05, 0.2, 0.085]],
-  tray: [[0.06, 0.18, 0.07], [-0.06, 0.18, 0.07]],
+  tray: TRAY_GRIPS,
   // L63: a book held open, reading in a deckchair (beach.ts BOOK_GRIPS).
   book: [[0.045, 0.205, 0.072], [-0.045, 0.205, 0.072]],
 };

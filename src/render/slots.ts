@@ -50,6 +50,8 @@ export class SlotTable {
   /** The true matrix of each slot (12 floats), kept while a slot is hidden. */
   private matrix = new Float32Array(this.rows * SLOT_COLS * 12);
   private hidden = new Uint8Array(this.rows * SLOT_COLS);
+  // A view-only mask is independent of simulation visibility (e.g. removed roofs).
+  private suppressed = new Uint8Array(this.rows * SLOT_COLS);
   /** Slots of things that are kept out of the grounding picture (actors, spawned things). */
   private aloof = new Uint8Array(this.rows * SLOT_COLS);
   /** What moving a slot means for the grounding picture: SLOT_GROUNDED, SLOT_AIR or SLOT_LIFTED. */
@@ -88,7 +90,7 @@ export class SlotTable {
     t[k] = m[0]!; t[k + 1] = m[4]!; t[k + 2] = m[8]!; t[k + 3] = m[12]!;
     t[k + 4] = m[1]!; t[k + 5] = m[5]!; t[k + 6] = m[9]!; t[k + 7] = m[13]!;
     t[k + 8] = m[2]!; t[k + 9] = m[6]!; t[k + 10] = m[10]!; t[k + 11] = m[14]!;
-    if (!this.hidden[slot]) this.write(slot);
+    if (!this.hidden[slot]&&!this.suppressed[slot]) this.write(slot);
   }
 
   /**
@@ -103,7 +105,7 @@ export class SlotTable {
   setVisible(slot: number, visible: boolean): void {
     if (!!this.hidden[slot] === !visible) return;
     this.hidden[slot] = visible ? 0 : 1;
-    if (visible) this.write(slot);
+    if (visible&&!this.suppressed[slot]) this.write(slot);
     else {
       // A zero matrix collapses every vertex of the slot to one point: nothing is drawn.
       this.data.fill(0, slot * FLOATS, slot * FLOATS + 12);
@@ -112,8 +114,14 @@ export class SlotTable {
     }
   }
 
+  setSuppressed(slot:number,suppress:boolean):void {
+    if(!!this.suppressed[slot]===suppress)return;
+    this.suppressed[slot]=suppress?1:0;
+    if(!suppress&&!this.hidden[slot])this.write(slot);
+    else {this.data.fill(0,slot*FLOATS,slot*FLOATS+12);this.dirty=true;this.touch(slot);}
+  }
   isVisible(slot: number): boolean {
-    return !this.hidden[slot];
+    return !this.hidden[slot]&&!this.suppressed[slot];
   }
 
   setParams(slot: number, a: number, b = 0, c = 0, d = 0): void {
@@ -147,6 +155,7 @@ export class SlotTable {
     this.matrix[k + 5] = 1;
     this.matrix[k + 10] = 1;
     this.hidden[slot] = 0;
+    this.suppressed[slot]=0;
     this.kind[slot] = SLOT_GROUNDED;
     this.write(slot);
     this.data.set(DEFAULT_PARAMS, slot * FLOATS + 12);
@@ -163,6 +172,7 @@ export class SlotTable {
     const hidden = new Uint8Array(this.capacity);
     hidden.set(this.hidden);
     this.hidden = hidden;
+    const suppressed=new Uint8Array(this.capacity);suppressed.set(this.suppressed);this.suppressed=suppressed;
     const aloof = new Uint8Array(this.capacity);
     aloof.set(this.aloof);
     this.aloof = aloof;

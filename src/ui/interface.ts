@@ -57,6 +57,8 @@ import { setKindNames, t, type Lang } from '@/i18n';
 export interface InterfaceHost {
   view: TownView;
   game: Game;
+  /** Read-only tap handler for the living-town mode. */
+  observe?(x:number,y:number,pick:Pick|null):void;
   /**
    * The time-of-day control (the signals driver). Added by Seasons: `phase`, `glide` and `scrub` (the
    * slider eases the clock instead of jumping it); without them the slider holds parts at once.
@@ -282,7 +284,20 @@ export function createInterface(host: InterfaceHost): Interface {
 
   // ── the pieces of the interface ────────────────────────────────────────
   const root = el('div', { class: 'lc-ui', attrs: { 'data-ui': 'root' } });
-  const tray = createTray();
+  const isAnimalTown=new URLSearchParams(location.search).get('scenario')==='animal-town-v4';
+  let buildUnlocked=!isAnimalTown;
+  let townTools=false;
+  const tray = createTray({idle:isAnimalTown});
+  const modeButton=document.createElement('button');
+  modeButton.type='button';
+  Object.assign(modeButton.style,{position:'fixed',bottom:'max(16px, env(safe-area-inset-bottom))',left:'50%',transform:'translateX(-50%)',zIndex:'30',pointerEvents:'auto',padding:'9px 17px',borderRadius:'20px',border:'1px solid #fff9',background:'#345b50',color:'#fff',font:'600 13px system-ui',boxShadow:'0 2px 12px #0003',cursor:'pointer',whiteSpace:'nowrap'});
+  const updateBuildMode=():void=>{
+    modeButton.textContent=buildUnlocked?'完成编辑 · 返回观察':'观察模式 · 编辑小镇';
+    modeButton.setAttribute('aria-pressed',String(buildUnlocked));
+    modeButton.style.bottom=buildUnlocked?'max(150px, 20vh)':'max(16px, env(safe-area-inset-bottom))';
+    tray.el.style.display=buildUnlocked?'':'none';
+    if(isAnimalTown){root.classList.toggle('lc-town-quiet',!townTools&&!buildUnlocked);modeButton.style.display=townTools||buildUnlocked?'':'none';}
+  };
   const markers = createMarkers(view);
   const feedback = createFeedback(root);
   const count = el('div', { class: 'lc-count', attrs: { 'data-ui': 'run-count', 'aria-hidden': 'true', hidden: '' } });
@@ -312,6 +327,7 @@ export function createInterface(host: InterfaceHost): Interface {
   let handRun = false;
   const handHeld = (): boolean => !tray.state.idle && tray.state.item === 'hand' && !growth.active;
   const undoNow = (): void => {
+    if(!buildUnlocked)return;
     tally('undo');
     if (!mischief.undo()) game.undo();
   };
@@ -418,6 +434,7 @@ export function createInterface(host: InterfaceHost): Interface {
 
   const menu = createMenu({
     growTown(kind) {
+      if(isAnimalTown){feedback.toast('动物小镇保留固定规划，不能随机重建。');return;}
       track('town_grown', { new_island: false, kind: kind ?? 'any' });
       // On the island there is: the dice choose a different kind each time, so asking again is worth it.
       if (!kind) return grow(shown);
@@ -426,6 +443,7 @@ export function createInterface(host: InterfaceHost): Interface {
       if (plan) grow(shown, plan);
     },
     growNewIsland(kind, signal) {
+      if(isAnimalTown){feedback.toast('动物小镇保留固定规划。');return;}
       track('town_grown', { new_island: true, kind: kind ?? 'any' });
       if (!kind) {
         leaveForNewIsland();
@@ -445,6 +463,7 @@ export function createInterface(host: InterfaceHost): Interface {
     // A town to leave: anything built, or ground reshaped (what My towns counts as a town worth keeping).
     hasTown: () => (game.world.terrainEdits?.size ?? 0) > 0 || !onlyStartingTrees(game.world, game.terrain),
     newIsland(kind, signal) {
+      if(isAnimalTown){feedback.toast('动物小镇保留固定规划。');return;}
       track('new_island', { kind: kind ?? 'any' });
       if (!kind) return leaveForNewIsland();
       return inSlices(findIsland(kind, searchStart()), signal).then((found) => {
@@ -452,14 +471,14 @@ export function createInterface(host: InterfaceHost): Interface {
       });
     },
     ...(host.language ? { language: host.language } : {}),
-    ...(towns ? { myTowns: () => void towns.open() } : {}),
+    ...(towns && !isAnimalTown ? { myTowns: () => void towns.open() } : {}),
     shareLink: () => void share(),
     postcard: () => void postcard(),
     downloadTown: () => {
       track('town_downloaded');
       downloadTown(game.world);
     },
-    openTownFile: (file) => void openFile(file),
+    openTownFile: (file) => {if(!isAnimalTown)void openFile(file);else feedback.toast('此场景不支持替换整座小镇。');},
     sound: () => sound,
     setSound(on) {
       sound = on;
@@ -477,6 +496,7 @@ export function createInterface(host: InterfaceHost): Interface {
     setSoundVolume: (v) => void writeVolume(SOUND_VOLUME_KEY, SOUND_VOLUME_EVENT, v),
     raiders: () => raidsOf(view.stage).auto,
     setRaiders(on) {
+      if(isAnimalTown)return;
       raidsOf(view.stage).auto = on;
       try {
         localStorage.setItem(RAIDERS_KEY, on ? 'on' : 'off');
@@ -499,7 +519,7 @@ export function createInterface(host: InterfaceHost): Interface {
   });
   try {
     // Raiders come on their own unless switched off (never in a town's first minutes: src/style/raid.ts).
-    raidsOf(view.stage).auto = localStorage.getItem(RAIDERS_KEY) !== 'off';
+    raidsOf(view.stage).auto = !isAnimalTown && localStorage.getItem(RAIDERS_KEY) !== 'off';
   } catch {
     // Default: on.
   }
@@ -707,7 +727,7 @@ export function createInterface(host: InterfaceHost): Interface {
   weatherButton.addEventListener('click', () => openSlider(weatherSlider, weatherButton));
   showSeasons();
   undoButton.addEventListener('click', undoNow);
-  redoButton.addEventListener('click', () => game.redo());
+  redoButton.addEventListener('click', () => {if(buildUnlocked)game.redo();});
 
   // ── acting on the town ─────────────────────────────────────────────────
   const tool = (): ToolState => ({
@@ -807,6 +827,7 @@ export function createInterface(host: InterfaceHost): Interface {
   const ghostPace = createGhostPace();
   let dressedThisFrame = false;
   const updateGhost = (): void => {
+    if(!buildUnlocked)return setGhost(null,'');
     if (placingRun) return;
     if (growth.active) return setGhost(null, '');
     const ghostOf = (): void => {
@@ -912,7 +933,7 @@ export function createInterface(host: InterfaceHost): Interface {
 
   /** A plain scroll: changes the length when a piece with one is held over a valid target; otherwise it zooms. */
   const scrollLength = (dy: number, notch: boolean, x: number, y: number): boolean => {
-    if (heldLength() === null) return false;
+    if (!buildUnlocked || heldLength() === null) return false;
     const seen = look(x, y);
     if (!seen || !planUse(tool(), seen.pick, seen.ctx).tries.some((e) => game.can(e).ok)) {
       scrollSteps.reset();
@@ -1110,7 +1131,8 @@ export function createInterface(host: InterfaceHost): Interface {
 
   const sink: GestureSink = {
     use(x, y) {
-      if (dismissing) return;
+      if(dismissing)return;
+      if(!buildUnlocked){host.observe?.(x,y,look(x,y)?.pick??null);return;}
       if (growth.active) return growth.skip();
       if (copying) return copyAt(x, y);
       if (tray.state.idle) return; // just looking: a click does nothing
@@ -1130,7 +1152,7 @@ export function createInterface(host: InterfaceHost): Interface {
       if (!isToolId(item)) builtByHand(item);
     },
     erase(x, y) {
-      if (dismissing) return;
+      if (!buildUnlocked || dismissing) return;
       if (growth.active) return growth.skip();
       if (tray.state.idle) return; // just looking: no erasing by a stray right click or long press
       const seen = look(x, y);
@@ -1167,12 +1189,12 @@ export function createInterface(host: InterfaceHost): Interface {
     },
     // A land tool held: a drag that starts on the land shapes it; one that starts on the sea turns the view.
     dragPaints(x, y) {
-      if (tray.state.idle || !isLandTool(tray.state.item) || growth.active || dismissing || copying) return false;
+      if (!buildUnlocked || tray.state.idle || !isLandTool(tray.state.item) || growth.active || dismissing || copying) return false;
       const seen = look(x, y);
       return seen !== null && seen.pick.hit !== 'water';
     },
     runStart(x, y) {
-      if (dismissing || growth.active || copying || tray.state.idle || !paintsRuns(tray.state.item)) return false;
+      if (!buildUnlocked || dismissing || growth.active || copying || tray.state.idle || !paintsRuns(tray.state.item)) return false;
       if (isLandTool(tray.state.item)) return strokeStart(x, y);
       const seen = look(x, y);
       if (!seen) return false;
@@ -1193,7 +1215,7 @@ export function createInterface(host: InterfaceHost): Interface {
       return true;
     },
     grab(x, y) {
-      if (dismissing || copying || !handHeld()) return false;
+      if (!buildUnlocked || dismissing || copying || !handHeld()) return false;
       if (!hand.grab(x, y, coarse())) return false;
       canvas.style.cursor = 'grabbing';
       handRun = true;
@@ -1288,6 +1310,7 @@ export function createInterface(host: InterfaceHost): Interface {
       fly.enter();
       return;
     }
+    if(!buildUnlocked)return;
     if (growth.active && !['shift', 'control', 'alt', 'meta'].includes(key)) {
       // Any key finishes a growing town at once (and does nothing else).
       e.preventDefault();
@@ -1352,6 +1375,7 @@ export function createInterface(host: InterfaceHost): Interface {
   const onDrop = (e: DragEvent): void => {
     const file = e.dataTransfer?.files[0];
     if (!file) return;
+    if(isAnimalTown){e.preventDefault();return;}
     e.preventDefault();
     void openFile(file);
   };
@@ -1392,6 +1416,32 @@ export function createInterface(host: InterfaceHost): Interface {
     updateGhost();
   });
   showStepper();
+  if(isAnimalTown){
+    const quietStyle=document.createElement('style');quietStyle.textContent='.lc-ui.lc-town-quiet > .lc-corner,.lc-ui.lc-town-quiet > .lc-keys,.lc-ui.lc-town-quiet > .lc-coffee{display:none!important}.lc-ui[data-town-observer] > .lc-coffee{display:none!important}';
+    root.append(quietStyle);root.dataset.townObserver='1';
+    root.addEventListener('animal-town:tools',()=>{
+      townTools=!townTools;
+      if(!townTools){closeAll();openSky(false);}
+      updateBuildMode();
+    });
+    updateBuildMode();
+    root.append(modeButton);
+    modeButton.addEventListener('click',()=>{
+      if(!buildUnlocked){
+        buildUnlocked=true;
+        tray.setIdle(true); // must select a specific building tool after entering edit mode
+      }else{
+        buildUnlocked=false;
+        tray.setIdle(true);
+        closeAll();hoverAt=null;shownRun=null;setGhost(null,'');showCount();
+      }
+      updateBuildMode();
+    });
+    // Escape from edit mode without touching the map.
+    window.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&buildUnlocked){buildUnlocked=false;tray.setIdle(true);updateBuildMode();}
+    });
+  }
 
   // The very first visit, on an empty island: a town grows by itself (see welcome.ts). Not on a shared link,
   // a scenario or ?mischief (which grows its own).

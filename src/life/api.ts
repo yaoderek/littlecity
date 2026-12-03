@@ -23,6 +23,8 @@ import type { Actor, ActorOf, DressingPlan, Prop, PropOf, ShapePlan, StructureId
 export type DayPart = 'day' | 'dusk' | 'night' | 'dawn';
 
 export interface TimeSignal {
+  /** Counts natural day-cycle wraps only; manual time observation does not advance it. */
+  naturalCycle?:number;
   /** Position in the dusk cycle, 0 ≤ phase < 1; 0 is the start of day. */
   phase: number;
   part: DayPart;

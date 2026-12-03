@@ -70,7 +70,7 @@ type Leg = 'idle' | 'to-cargo' | 'cargo' | 'deck' | 'up' | 'plank' | 'quay' | 'd
 /** Cargo carried in front at the chest: forward of the feet and up off the ground (world units, its bottom's middle). */
 export const CARGO_AT = [0.13, 0.16] as const;
 /** Where the hands go to hold it, body frame (figure units): either side of it, as far round as the arms reach. */
-export const CARGO_GRIP: Vec3 = [0.1, 0.24, 0.1];
+export const CARGO_GRIP: Vec3 = [0.087, 0.24, 0.1];
 
 interface Sailor {
   look: Look;

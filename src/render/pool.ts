@@ -232,7 +232,7 @@ export function hazy(mesh: MeshData): boolean {
   return mesh.pattern.some(isHaze);
 }
 /** As the shader reads it: the pattern without its AIRBORNE bit (src/gen/airborne.ts). */
-const isHaze = (pattern: number): boolean => (pattern & 127) === PATTERN.beam || (pattern & 127) === MIST;
+const isHaze = (pattern: number): boolean => (pattern & 127) === PATTERN.beam || (pattern & 127) === MIST || (pattern & 127) === 29;
 
 /** Writes a mesh into the pool's arrays at a vertex offset. Returns how many of its vertices are beam or mist (the overlay pass's). */
 function pack(pool: VertexPool, offset: number, mesh: MeshData, slot: number): number {

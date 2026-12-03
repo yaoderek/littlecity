@@ -1,0 +1,70 @@
+name: Animal Town - GitHub Pages
+on:
+  push:
+    branches: [animal-town-v2]
+    paths:
+      - '.github/workflows/animal-town-pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: read
+concurrency:
+  group: animal-town-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify GitHub Pages configuration
+        uses: actions/configure-pages@v5
+      - run: npm ci
+      - name: TypeScript release check
+        run: npm run typecheck
+      - name: Release regression tests
+        run: npx vitest run --project unit tests/animal-town-release.test.ts
+      - name: Build for repository subdirectory
+        run: npm run build -- --base=/littlecity/
+      - name: Prepare Animal Town landing and manifest
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path='dist/index.html';
+          let html=fs.readFileSync(path,'utf8');
+          html=html.replace('<head>', '<head><script>if(!new URLSearchParams(location.search).has("scenario")){const u=new URL(location.href);u.searchParams.set("scenario","animal-town-v4");if(!u.searchParams.has("lang"))u.searchParams.set("lang","zh");location.replace(u.href);}</script>');
+          fs.writeFileSync(path,html);
+          const manifest='dist/manifest.webmanifest';
+          if(fs.existsSync(manifest)){
+            const m=JSON.parse(fs.readFileSync(manifest,'utf8'));
+            m.name='Animal Town';m.short_name='Animal Town';
+            m.start_url='./?scenario=animal-town-v4&lang=zh';m.scope='./';
+            for(const i of m.icons??[]) i.src=i.src.replace(/^\//,'./');
+            fs.writeFileSync(manifest,JSON.stringify(m));
+          }
+          if(!html.includes('/littlecity/assets/'))throw Error('Expected Pages asset prefix missing');
+          fs.writeFileSync('dist/.nojekyll','');
+          if(fs.existsSync('dist/CNAME'))fs.unlinkSync('dist/CNAME');
+          JS
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the tested build
+        id: deployment
+        uses: actions/deploy-pages@v4

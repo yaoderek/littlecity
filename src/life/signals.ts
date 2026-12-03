@@ -28,6 +28,7 @@ import { createCalendar, wrapDelta, type SeasonControls, type SeasonSignal, type
 
 /** The interface's eased time of day (Seasons): nothing it sets switches at once. */
 export interface TimeGlide {
+  restoreClock(phase:number,seconds:number):void;
   /**
    * Holds a part of the day (or lets the cycle run) and eases there over a second or two. A long way
    * is swept forward through the hours in between, quickly, rather than cross-faded.
@@ -141,8 +142,9 @@ export function sampleWind(field: WindField, x: number, z: number): Wind {
 export function createSignals(seed: number): TownSignals {
   let phase = 0;
   let seconds = 0;
+  let naturalCycle=0;
   let holding: TimeHold = 'run';
-  let time = timeAt(phase, seconds);
+  let time = {...timeAt(phase, seconds),naturalCycle};
   let field: WindField | null = null;
   const listeners = new Map<SignalEvent, Set<(payload: never) => void>>();
   const calendar = createCalendar(seed);
@@ -153,6 +155,7 @@ export function createSignals(seed: number): TownSignals {
   let back = false;
 
   return {
+    restoreClock(p,s){if(Number.isFinite(p))phase=((p%1)+1)%1;if(Number.isFinite(s)&&s>=0)seconds=s;goal=null;naturalCycle=0;time={...timeAt(phase,seconds),naturalCycle};},
     get time() {
       return time;
     },
@@ -193,8 +196,8 @@ export function createSignals(seed: number): TownSignals {
           phase = goal;
           goal = null;
         }
-      } else if (holding === 'run') phase = (phase + step / loopSeconds()) % 1;
-      time = timeAt(phase, seconds);
+      } else if (holding === 'run') {const next=phase+step/loopSeconds();if(next>=1)naturalCycle++;phase=next%1;}
+      time = {...timeAt(phase, seconds),naturalCycle};
       field = null;
       calendar.advance(step, seconds, time, holding === 'run');
       return step;
@@ -203,7 +206,7 @@ export function createSignals(seed: number): TownSignals {
       goal = null;
       holding = mode;
       if (mode !== 'run') phase = partPhases()[mode].mid;
-      time = timeAt(phase, seconds);
+      time = {...timeAt(phase, seconds),naturalCycle};
     },
     get holding() {
       return holding;
@@ -211,7 +214,7 @@ export function createSignals(seed: number): TownSignals {
     setPhase(p) {
       goal = null;
       phase = ((p % 1) + 1) % 1;
-      time = timeAt(phase, seconds);
+      time = {...timeAt(phase, seconds),naturalCycle};
     },
     glideTime(mode) {
       holding = mode;

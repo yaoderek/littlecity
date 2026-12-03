@@ -10,12 +10,15 @@
 // its residents at their doors.
 
 import { shipInFor } from '../ships/news';
-import { DIR4, keyX, keyZ, SEA_Y } from '@/core/grid';
+import {HARBOR,WHIZWAVE_SPORT} from '@/core/animal-layout';
+import {createHarborVisitors} from './harbor-visitors';
+import {updateHarborArt,disposeHarborArt,type HarborArt} from '@/render/harbor-life';
+import { DIR4, key, keyX, keyZ, SEA_Y } from '@/core/grid';
 import type { Mat4Like } from '@/core/mat4';
 import { defineSystem, type InstanceHandle, type LifeStage, type Signals, type SignalsDriver } from '@/life/api';
-import type { MeshData } from '@/gen/mesh';
+import { MeshBuilder, type MeshData } from '@/gen/mesh';
 import { bubbleMesh, kiteMesh, lineMesh, TOOL_PIECE, toolMesh, UMBRELLAS, type Tool } from '@/parts/people/extras';
-import { buildPerson, DESIGN_HEIGHT, lookOf, PIECES, rigOf, type Look, type Rig } from '@/parts/people/person';
+import { buildPerson, buildCoreFace, buildArticulatedArm, DESIGN_HEIGHT, lookOf, PIECES, rigOf, CORE_CAST, coreLook, bindCoreProfile, type Look, type Rig } from '@/parts/people/person';
 import { poseOf, rigMatrices, sitDrop } from '@/parts/people/pose';
 import type { NavDoor } from '@/resolve/plan';
 import { PEOPLE, PERSON } from '@/style/people';
@@ -24,6 +27,15 @@ import { deferLamp, lightLamp } from '../dusk/lamps.system';
 import { easeIn } from '../motion/ease';
 import { setOccupied } from '../dusk/occupancy';
 import { type Crowd, type Person } from './crowd';
+import { MENU, type Drink, type BrewStage } from './rustle';
+import { RUSTLE_LAYOUT as R, STUDIO_DISPLAY as D, STUDIO_PROTOTYPE as P, VENUE_SITES, venueCells, CAFE_STOPS, BREW_CONTACTS, WORK_CONTACTS, PICKUP_TRAY, PICKUP_GRIP, pickupCupBlend } from '@/core/animal-layout';
+import { civicAt,civicOccupant,homePose } from '@/core/civic-layout';
+import type { LabStage,LabSnapshot } from './ai-lab';
+import type { DroneSnapshot } from './rooftop';
+import { CONTRACTS } from './collaboration';
+import type { OutdoorStage } from './whizwave';
+import { TOYS,type Toy,type StudioStage,type StudioSnapshot } from './studio';
+import type { PhotoStage } from './photography';
 import { createLivingTown, type LivingTown } from '../town';
 import { seasonOf, weatherOf } from '../season';
 import { restingMesh } from '@/parts/people/loads';
@@ -35,6 +47,9 @@ import { carriedMesh, HEAVY, HOLD_OF, holdAnchor, NOT_GROWN } from '@/parts/peop
 import { fineryLook, fineryMesh, isFinery } from '@/parts/people/finery';
 import { beachLook, beachMesh, isBeachWear } from '@/parts/people/beachwear';
 import { applyHold } from '@/parts/people/hands';
+import { coffeeGesture, coffeeGripMatrix } from '@/parts/people/coffee-grip';
+import { coreMotion,faceMotion,faceMatrices } from '@/parts/people/core-motion';
+import { articulatedArm,armAngles,reachArm } from '@/parts/people/articulated-arm';
 import { barbarianLook, barbarianMesh, isBarbarian, raiderGear } from '@/parts/people/barbarian';
 import type { Load } from './errand';
 import { scaresOf } from '../birds/scare';
@@ -189,6 +204,14 @@ function drawArt(a: ScuffleArt, s: Scuffle, seconds: number): void {
 }
 
 interface Drawn {
+  cafeCup?: InstanceHandle | null;
+  photoCamera?: InstanceHandle|null;
+  cafeCupDrink?: Drink;
+  brewProp?: {kind:string;handle:InstanceHandle}|null;
+  brewFx?: InstanceHandle|null;
+  brewFxKind?: string;
+  face?: {head:InstanceHandle;eyes:InstanceHandle;smile:InstanceHandle}|null;
+  jointArms?: {upper:InstanceHandle;fore:InstanceHandle;paw:InstanceHandle}[]|null;
   look: Look;
   rig: Rig;
   handles: InstanceHandle[] | null;
@@ -266,7 +289,7 @@ export function toolOf(p: Person, pose: string): Tool | null {
   if (pose === 'mow') return 'scythe';
   // The playing field: a racket or a mallet for the whole game (src/life/field).
   const tag = p.mode === 'linger' ? p.goal?.errand?.tag : undefined;
-  if (tag === 'field:racket') return 'racket';
+  if (tag === 'field:racket'||p.mode==='linger'&&p.goal?.outdoorStop==='badminton'&&(pose==='swing'||pose==='ready')) return 'racket';
   if (tag === 'field:mallet') return 'mallet';
   // L63: a book in a deckchair, a spade at a sandcastle.
   if (pose === 'read') return 'book';
@@ -294,6 +317,21 @@ export function toolOf(p: Person, pose: string): Tool | null {
 const toolMeshes = new Map<Tool, MeshData>();
 
 interface State {
+  harbor:HarborArt; harborPresent:boolean; sportPresent:boolean; animalTown:boolean; tourists:ReturnType<typeof createHarborVisitors>;
+  drone?:InstanceHandle;
+  droneRotors?:InstanceHandle[];
+  robot?: InstanceHandle;
+  robotLamp?: InstanceHandle;
+  studioPresent?: boolean;
+  poolPresent?:boolean;
+  rustlePresent?:boolean;
+  labPresent?:boolean;
+  deliveredDisplay?:Map<string,InstanceHandle>;
+  poolRipples?:InstanceHandle[];
+  roofExhibit?:{toy:Toy;handle:InstanceHandle};
+  carryingExhibit?:{toy:Toy;handle:InstanceHandle};
+  studioDisplay?: Map<Toy,InstanceHandle>;
+  studioPrototype?: {id:string;handle:InstanceHandle};
   crowd: Crowd;
   /** The crowd with the town's chains on it (L51 and up). */
   town: LivingTown;
@@ -346,7 +384,246 @@ function tumbled(t: NonNullable<Person['tumble']>, scale: number, x: number, y: 
   }
 }
 
-function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
+const rustleCups=new Map<Drink,MeshData>();
+function cupMesh(drink:Drink='americano'):MeshData{
+ const cached=rustleCups.get(drink);if(cached)return cached;
+ const b=new MeshBuilder();
+ // Closed solid ceramic base, outer wall, rounded rim and inner wall, with actual liquid surface.
+ b.setColor('#fff5e6').setInk('cup').lathe([[0,0],[.027,0],[.033,.009],[.035,.057],[.034,.064],[.028,.064],[.027,.057],[.025,.015],[0,.015]],{segments:24});
+ b.setColor(MENU[drink].milk?'#cba482':'#70442d').setInk('coffee').lathe([[.027,.053],[0,.053]],{segments:24});
+ b.setColor(drink==='cappuccino'?'#faf0d9':drink==='latte'?'#f1dfbd':'#bc895e').setInk('coffee crema').lathe([[MENU[drink].milk?.022:.015,.0535],[0,.0535]],{segments:20});
+ // A full curved handle, facing the palm: torus swept in the X/Y plane.
+ b.setColor('#fff5e6').setInk('handle');
+ const handle=(u:number,v:number):[number,number,number]=>[-.042-(.021+.005*Math.cos(v))*Math.cos(u),.033+(.021+.005*Math.cos(v))*Math.sin(u),.005*Math.sin(v)];
+ for(let i=0;i<24;i++)for(let j=0;j<8;j++){
+   const u=i*Math.PI/12,u1=(i+1)*Math.PI/12,v=j*Math.PI/4,v1=(j+1)*Math.PI/4;
+   b.quad(handle(u,v),handle(u,v1),handle(u1,v1),handle(u1,v));
+ }
+ const mesh=b.build();rustleCups.set(drink,mesh);return mesh;
+}
+const brewMeshes=new Map<string,MeshData>();
+function brewMesh(kind:string):MeshData{
+ const cached=brewMeshes.get(kind);if(cached)return cached;
+ const b=new MeshBuilder();
+ if(kind==='pitcher'){
+   b.setColor('#b7c8ca').setInk('pitcher').lathe([[0,0],[.028,0],[.035,.012],[.028,.073],[.023,.074],[.022,.018],[0,.018]],{segments:20});
+   b.setColor('#fff1dc').lathe([[.022,.051],[0,.051]],{segments:18});
+   b.setColor('#899d9d').box([-.049,.034,-.008],[-.027,.043,.008]);
+ }else if(kind==='tamper'){
+   b.setColor('#9caeb0').lathe([[0,0],[.028,0],[.028,.010],[.012,.014],[.012,.038],[0,.047]],{segments:16});
+   b.setColor('#8a6043').lathe([[0,.020],[.018,.024],[.019,.042],[0,.052]],{segments:16});
+ }else if(kind==='book'){
+   b.setColor('#759a99').box([-.065,0,-.042],[.065,.012,.042]);
+   b.setColor('#f4e9cc').box([-.058,.012,-.039],[-.003,.018,.039]);b.box([.003,.012,-.039],[.058,.018,.039]);
+ }else if(kind==='snack'){
+   b.setColor('#c28e56').lathe([[0,0],[.027,0],[.038,.018],[.029,.036],[0,.037]],{segments:12});
+ }else if(kind==='cloth'){
+   b.setColor('#c8e1d8').box([-.035,0,-.027],[.035,.012,.027]);
+ }else if(kind==='steam'){
+   b.setColor('#f6f2de').lathe([[0,0],[.010,.004],[.020,.022],[.018,.044],[0,.065]],{segments:12});
+ }else{
+   b.setColor('#815037').lathe([[.003,0],[.003,.08]],{segments:8});
+ }
+ const m=b.build();brewMeshes.set(kind,m);return m;
+}
+function brewPose(pose:ReturnType<typeof poseOf>,stage:BrewStage,t:number):void{
+ const wave=Math.sin(t*Math.PI*4);
+ pose.lean=.10;pose.twist=0;pose.outR=.13;pose.outL=.13;
+ switch(stage){
+   case 'grind':pose.armR=1.32+.12*wave;pose.armL=.75;pose.twist=-.23;break;
+   case 'tamp':pose.armR=1.14+.19*wave;pose.armL=1.05;pose.lean=.19;break;
+   case 'extract':pose.armR=1.39-.22*t;pose.armL=.32;break;
+   case 'water':pose.armR=1.32+.09*wave;pose.armL=1.10;break;
+   case 'steam':pose.armR=1.06+.10*wave;pose.armL=1.27;pose.twist=.18;break;
+   case 'pour':pose.armR=1.28+.07*wave;pose.armL=1.15;break;
+   case 'handoff':pose.armR=1.45;pose.armL=.35;pose.lean=.14;break;
+   case 'clean':pose.armR=1.13+.18*wave;pose.outR=.25+.12*wave;pose.armL=.32;pose.lean=.20;break;
+ }
+}
+
+let robotBody:MeshData|undefined,robotLight:MeshData|undefined;
+function labRobotMesh():MeshData{
+ if(robotBody)return robotBody;
+ const b=new MeshBuilder();
+ const box=(c:string,x:number,y:number,z:number,w:number,h:number,d:number)=>{b.setColor(c).setInk(c).box([x-w/2,y,z-d/2],[x+w/2,y+h,z+d/2]);};
+ const round=(c:string,x:number,y:number,z:number,r:number,h:number)=>{b.setColor(c).setInk(c);b.translate(x,y,z);b.lathe([[0,0],[r*.8,0],[r,h*.22],[r*.95,h*.8],[r*.74,h],[0,h]],{segments:24});b.translate(-x,-y,-z);};
+ round('#384c58',0,.012,0,.126,.060);
+ round('#d8e8e6',0,.064,0,.112,.154);
+ round('#8bb8bf',0,.206,0,.077,.041);
+ round('#e7f0ef',0,.242,0,.108,.134);
+ box('#344e62',0,.267,.091,.150,.078,.030);
+ for(const side of [-1,1]){box('#9fe5db',side*.037,.288,.109,.025,.031,.009);round('#6e9eac',side*.114,.115,0,.033,.064);}
+ box('#bdd5d5',0,.161,.101,.132,.032,.035);
+ round('#6e9eac',0,.368,0,.012,.048);
+ round('#d5ece5',0,.409,0,.024,.025);
+ robotBody=b.build();return robotBody;
+}
+let droneBody:MeshData|undefined,droneRotor:MeshData|undefined;
+function droneMeshes(){
+ if(!droneBody||!droneRotor){
+   const b=new MeshBuilder({ink:'roof survey drone'});
+   const box=(c:string,x:number,y:number,z:number,w:number,h:number,d:number)=>b.setColor(c).setInk(c).box([x-w/2,y,z-d/2],[x+w/2,y+h,z+d/2]);
+   const round=(c:string,x:number,y:number,z:number,r:number,h:number)=>{b.setColor(c);b.translate(x,y,z);b.lathe([[0,0],[r,0],[r,h],[0,h]],{segments:16});b.translate(-x,-y,-z);};
+   for(const x of [-.095,.095])box('#526a77',x,0,0,.033,.077,.16);
+   box('#ebf1ed',0,.077,0,.24,.085,.20);box('#7dabb9',0,.104,.096,.13,.045,.029);
+   box('#263c47',0,.083,.125,.075,.042,.038);
+   for(const dx of [-1,1])for(const dz of [-1,1]){
+     box('#809ca4',dx*.145,.112,dz*.087,.18,.035,.046);
+     round('#688893',dx*.225,.111,dz*.125,.048,.046);
+     round('#d8e3df',dx*.225,.157,dz*.125,.022,.035);
+     b.with({pattern:25},()=>box(dx<0?'#ffd49d':'#9af1df',dx*.225,.11,dz*.173,.023,.023,.020));
+   }
+   droneBody=b.build();
+   const q=new MeshBuilder({ink:'drone rotor'});q.setColor('#46616a').box([-.073,0,-.014],[.073,.012,.014]);q.box([-.014,0,-.073],[.014,.012,.073]);droneRotor=q.build();
+ }
+ return {body:droneBody!,rotor:droneRotor!};
+}
+function updateDrone(state:State,stage:LifeStage,r:DroneSnapshot|undefined,seconds:number):void{
+ const airborne=!!r&&!['ready','charging'].includes(r.phase);
+ if(!r?.visible||(!airborne&&state.crowd.interiorStyle===9)){state.drone?.setVisible(false);for(const h of state.droneRotors??[])h.setVisible(false);return;}
+ const {body,rotor}=droneMeshes(),c=Math.cos(r.heading),s=Math.sin(r.heading);
+ const m=[c,0,-s,0,0,1,0,0,s,0,c,0,r.x,r.y,r.z,1];
+ state.drone??=stage.spawnMesh(body,m);state.drone.setMatrix(m);state.drone.setVisible(true);
+ state.droneRotors??=Array.from({length:4},()=>stage.spawnMesh(rotor,IDENTITY));
+ for(let i=0;i<4;i++){
+   const dx=i<2?-.225:.225,dz=i%2?-.125:.125,x=r.x+c*dx+s*dz,z=r.z-s*dx+c*dz;
+   const a=r.heading+(airborne?seconds*42*(i%2?1:-1):0),u=Math.cos(a),v=Math.sin(a);
+   const h=state.droneRotors[i]!;h.setMatrix([u,0,-v,0,0,1,0,0,v,0,u,0,x,r.y+.19,z,1]);h.setVisible(true);
+ }
+}
+function updateLabRobot(state:State,stage:LifeStage,lab:LabSnapshot|undefined,seconds:number):void{
+ if(!lab?.robot.visible){state.robot?.setVisible(false);state.robotLamp?.setVisible(false);return;}
+ const r=lab.robot,c=Math.cos(r.heading),s=Math.sin(r.heading);
+ const y=r.y+(r.moving?.004*Math.sin(seconds*18):0);
+ const m=[c,0,-s,0,0,1,0,0,s,0,c,0,r.x,y,r.z,1];
+ state.robot??=stage.spawnMesh(labRobotMesh(),m);state.robot.setMatrix(m);state.robot.setVisible(true);
+ if(!robotLight){const b=new MeshBuilder();b.setColor('#70e1c4').lathe([[0,0],[.021,0],[.023,.018],[0,.023]],{segments:16});robotLight=b.build();}
+ const pulse=.8+.2*Math.sin(seconds*(r.moving?8:3));
+ const lm=[pulse,0,0,0,0,pulse,0,0,0,0,pulse,0,r.x,y+.431,r.z,1];
+ state.robotLamp??=stage.spawnMesh(robotLight,lm);state.robotLamp.setMatrix(lm);state.robotLamp.setVisible(lab.ready);
+}
+function labPose(pose:ReturnType<typeof poseOf>,stage:LabStage,t:number):void{
+ const v=Math.sin(t*Math.PI*12),w=Math.cos(t*Math.PI*12);
+ pose.lean=.12;pose.twist=0;pose.outL=.12;pose.outR=.12;
+ switch(stage){
+ case 'design':pose.armR=1.18+.12*v;pose.armL=.62;break;
+ case 'code':pose.armR=1.16+.14*v;pose.armL=1.16+.14*w;break;
+ case 'assemble':pose.armR=1.25+.20*v;pose.armL=1.15+.12*w;pose.twist=.13;break;
+ case 'calibrate':pose.armR=1.42+.08*v;pose.armL=.70;pose.lean=.16;break;
+ case 'test':pose.armR=.65+.55*Math.max(0,v);pose.armL=.48;break;
+ }
+}
+function outdoorPose(pose:ReturnType<typeof poseOf>,stage:OutdoorStage,t:number,host:boolean):void{
+ const wave=Math.sin(t*Math.PI*12);
+ pose.lean=.07;pose.twist=0;pose.outL=.15;pose.outR=.15;
+ switch(stage){
+ case 'stock':pose.armR=1.13+.18*wave;pose.armL=.77;pose.twist=.14;break;
+ case 'inspect':pose.armR=1.34;pose.armL=1.15;pose.lean=.15+.02*wave;break;
+ case 'pack':pose.armR=1.12+.20*wave;pose.armL=1.12-.20*wave;pose.lean=.12;break;
+ case 'camp':pose.armR=(host?1.2:1.05)+.24*wave;pose.armL=.8-.15*wave;pose.lean=.18;break;
+ case 'relax':pose.armR=.42+.18*wave;pose.armL=.35;pose.lean=.01;pose.twist=.07*wave;break;
+ }
+}
+// All designs are original procedural models, cached per design and production state.
+const collectibleMeshes=new Map<string,MeshData>();
+function collectibleMesh(toy:Toy,clay:boolean):MeshData{
+ const id=toy+(clay?':clay':':paint');const old=collectibleMeshes.get(id);if(old)return old;
+ const b=new MeshBuilder({ink:'collectible-'+id}),def=TOYS[toy];
+ const body=clay?'#d5cfc3':def.color,accent=clay?'#c4beb2':def.accent,face=clay?'#ded7cd':'#f5e1c5';
+ const ball=(c:string,x:number,y:number,z:number,r:number)=>{b.setColor(c);b.translate(x,y,z);b.lathe(Array.from({length:13},(_,i)=>[Math.sin(i*Math.PI/12)*r,(1-Math.cos(i*Math.PI/12))*r] as const),{segments:16});b.translate(-x,-y,-z);};
+ const box=(c:string,x:number,y:number,z:number,w:number,h:number,d:number)=>b.setColor(c).box([x-w/2,y,z-d/2],[x+w/2,y+h,z+d/2]);
+ ball(accent,0,.035,0,.045);ball(body,0,.091,0,.061);
+ for(const k of [-1,1]){ball(body,k*.047,.185,0,.025);ball(body,k*.035,0,.012,.024);ball(accent,k*.050,.058,.012,.020);}
+ ball(face,0,.113,.048,.026);
+ if(!clay){for(const k of [-1,1])ball('#41352e',k*.025,.147,.056,.008);ball('#41352e',0,.139,.072,.008);}
+ if(toy==='rustle'){
+   box(accent,0,.065,.043,.067,.057,.022);
+   b.setColor(clay?body:'#fbebd3');b.translate(.050,.048,.041);b.lathe([[0,0],[.019,0],[.023,.042],[.018,.042],[0,.010]],{segments:16});b.translate(-.050,-.048,-.041);
+ }else if(toy==='whizwave'){
+   ball(accent,0,.036,-.048,.044);box(accent,0,.202,.009,.106,.018,.112);
+   box(clay?body:'#d6c39b',0,.077,.048,.052,.023,.012);
+ }else{ball(accent,0,.068,.046,.021);}
+ const mesh=b.build();collectibleMeshes.set(id,mesh);return mesh;
+}
+function studioPose(pose:ReturnType<typeof poseOf>,stage:StudioStage,t:number):void{
+ const w=Math.sin(t*Math.PI*12);
+ pose.lean=.12;pose.outR=.12;pose.outL=.13;pose.twist=0;
+ switch(stage){
+ case 'sketch':pose.armR=1.26+.15*w;pose.armL=.80;pose.lean=.18;break;
+ case 'prototype':pose.armR=1.14+.22*w;pose.armL=1.15-.10*w;break;
+ case 'paint':pose.armR=1.35+.10*w;pose.armL=1.13;pose.twist=.12;break;
+ case 'finish':pose.armR=1.08;pose.armL=.88;pose.lean=.08;break;
+ }
+}
+let rippleMesh:MeshData|undefined;
+function updateRoofLife(state:State,stage:LifeStage,seconds:number):void{
+ const activities=state.crowd.roofActivities;
+ const inventory=state.crowd.collaboration?.received;
+ state.deliveredDisplay??=new Map();
+ for(const [owner,toy,present,x,y,z] of [['Milo','rustle',state.rustlePresent,R.display.x,R.display.y,R.display.z],['Kiki','whizwave',state.poolPresent,27.70,1.475,25.36],['Nini','bear',state.labPresent,VENUE_SITES[9].x+1.70,1.455,VENUE_SITES[9].z+.32]] as const){
+   const count=inventory?.[owner][toy]??0,show=!!present&&count>0;
+   let h=state.deliveredDisplay.get(owner);if(show&&!h){h=stage.spawnMesh(collectibleMesh(toy,false),[.75,0,0,0,0,.75,0,0,0,0,.75,0,x,y,z,1]);state.deliveredDisplay.set(owner,h);}h?.setVisible(show);
+ }
+ const pool=!!state.poolPresent&&state.crowd.interiorStyle!==8;
+ if(pool){
+   if(!rippleMesh){const b=new MeshBuilder({ink:'water ripple'});b.setColor('#a4e0dc').box([-.075,0,-.006],[.075,.004,.006]);rippleMesh=b.build();}
+   state.poolRipples??=Array.from({length:3},()=>stage.spawnMesh(rippleMesh!,IDENTITY));
+   for(let i=0;i<3;i++){const t=seconds*.85+i*2.1,x=26.46+.10*Math.sin(t),z=25.5-.15+i*.15,k=.70+.32*Math.sin(t+1);const h=state.poolRipples[i]!;h.setMatrix([k,0,0,0,0,1,0,0,0,0,1,0,x,1.907,z,1]);h.setVisible(true);}
+ }else for(const h of state.poolRipples??[])h.setVisible(false);
+ const toy=activities?.last;
+ if(state.roofExhibit&&state.roofExhibit.toy!==toy){state.roofExhibit.handle.release();state.roofExhibit=undefined;}
+ if(toy&&state.studioPresent&&!state.roofExhibit){const m=[1,0,0,0,0,1,0,0,0,0,1,0,23.31,2.095,19.50,1];state.roofExhibit={toy,handle:stage.spawnMesh(collectibleMesh(toy,false),m)};}
+ state.roofExhibit?.handle.setVisible(!!state.studioPresent&&state.crowd.interiorStyle!==10);
+ const pip=state.crowd.people.find(p=>p.id==='animal-town:Pip'),job=state.crowd.collaboration?.active,def=job?CONTRACTS[job.kind]:null;
+ const carried=pip?.localVisit?.purpose==='exhibit'?pip.localVisit.toy:job?.phase==='delivery'&&def?.kind==='toy'&&pip?.goal?.deliveryId===job.id?def.toy:undefined;
+ if(state.carryingExhibit&&state.carryingExhibit.toy!==carried){state.carryingExhibit.handle.release();state.carryingExhibit=undefined;}
+ if(carried&&pip?.visible){const c=Math.cos(pip.heading),s=Math.sin(pip.heading),m=[c,0,-s,0,0,1,0,0,s,0,c,0,pip.x+s*.14,pip.y+.27,pip.z+c*.14,1];state.carryingExhibit??={toy:carried,handle:stage.spawnMesh(collectibleMesh(carried,false),m)};state.carryingExhibit.handle.setMatrix(m);state.carryingExhibit.handle.setVisible(true);}else state.carryingExhibit?.handle.setVisible(false);
+}
+function updateStudioArt(state:State,stage:LifeStage,status:StudioSnapshot|undefined):void{
+ state.studioDisplay??=new Map();
+ for(const [i,toy] of (['bear','rustle','whizwave'] as Toy[]).entries()){
+   const show=!!state.studioPresent&&!!status&&status.counts[toy]>0;
+   let handle=state.studioDisplay.get(toy);
+   if(show&&!handle){const k=D.scale,m=[k,0,0,0,0,k,0,0,0,0,k,0,D.x+(i-1)*D.spacing,D.y,D.z,1];handle=stage.spawnMesh(collectibleMesh(toy,false),m);state.studioDisplay.set(toy,handle);}
+   handle?.setVisible(show);
+ }
+ const order=status?.order,st=status?.stage;
+ const visible=!!state.studioPresent&&!!order&&!!st&&st!=='sketch';
+ const clay=st==='prototype',id=order+(clay?':clay':':paint');
+ if(state.studioPrototype&&(!visible||state.studioPrototype.id!==id)){state.studioPrototype.handle.release();state.studioPrototype=undefined;}
+ if(visible&&order&&!state.studioPrototype){const m=[1,0,0,0,0,1,0,0,0,0,1,0,P.x,P.y,P.z,1];state.studioPrototype={id,handle:stage.spawnMesh(collectibleMesh(order,clay),m)};}
+}
+let cameraModel:MeshData|undefined;
+function photoCameraMesh():MeshData{
+ if(cameraModel)return cameraModel;
+ const b=new MeshBuilder({ink:'lumi-camera'});
+ b.setColor('#41434d').box([-.041,-.025,-.020],[.041,.025,.020]);
+ b.setColor('#8b929c').box([-.041,.017,-.020],[.041,.027,.020]);
+ b.setColor('#2f3541').box([-.014,.027,-.013],[.014,.035,.013]);
+ b.setColor('#b4c3ce').box([.023,.026,-.009],[.035,.032,.009]);
+ // Stepped concentric lens barrel, oriented toward the subject.
+ const lens=(r:number,z0:number,z1:number,c:string)=>{
+   b.setColor(c);
+   for(let i=0;i<20;i++){
+     const a=i*Math.PI/10,k=(i+1)*Math.PI/10,x=Math.cos(a)*r,y=Math.sin(a)*r,u=Math.cos(k)*r,v=Math.sin(k)*r;
+     b.quad([x,y,z0],[u,v,z0],[u,v,z1],[x,y,z1]);
+     b.tri([0,0,z1],[x,y,z1],[u,v,z1]);
+   }
+ };
+ lens(.025,.019,.038,'#383c47');lens(.021,.038,.049,'#8b9da9');lens(.016,.049,.051,'#304c62');
+ b.setColor('#8cc5d1').box([-.005,.003,.051],[.003,.008,.053]);
+ cameraModel=b.build();return cameraModel;
+}
+function photoPose(pose:ReturnType<typeof poseOf>,stage:PhotoStage,t:number):void{
+ const raise=Math.min(1,t*3.2),sway=stage==='frame'?Math.sin(t*Math.PI*4)*.04:0;
+ pose.lean=.025;pose.twist=sway;
+ pose.armR=1.15+.62*raise;pose.armL=1.12+.62*raise;
+ pose.outR=-.10;pose.outL=-.10;
+ if(stage==='shoot'){pose.armR+=.02*Math.sin(t*Math.PI*10);}
+}
+function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean, seconds=0): void {
+  // Render-only carried goods, not a generic engine errand. The physical delivery controls their lifetime.
+  if(p.id==='animal-town:Momo'&&p.goal?.supplyDelivery&&(p.mode==='walk'||p.mode==='linger')&&p.visible)p={...p,load:'supply-crate',carrying:true};
   // At the water or the map's edge people climb up into view or step down out of it; elsewhere they fade.
   const edge = p.edgeX !== 0 || p.edgeZ !== 0;
   const visible = p.visible && !p.inCloud && p.fade > (edge ? 0.001 : 0.02);
@@ -360,6 +637,11 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
     d.askew?.release();
     d.askew = null;
     d.finery?.setVisible(false);
+    d.cafeCup?.setVisible(false);
+    d.photoCamera?.setVisible(false);
+    d.brewProp?.handle.setVisible(false);d.brewFx?.setVisible(false);
+    if(d.face)for(const h of Object.values(d.face))h.setVisible(false);
+    for(const arm of d.jointArms??[])for(const h of Object.values(arm))h.setVisible(false);
     return;
   }
   // Seasons: each puts on (or takes off) their winter things at their own point as it turns cold.
@@ -376,22 +658,35 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
     d.rig = rigOf(d.look);
     if (d.handles) for (const h of d.handles) h.release();
     d.handles = null;
+    if(d.face)for(const h of Object.values(d.face))h.release();d.face=null;
+    for(const arm of d.jointArms??[])for(const h of Object.values(arm))h.release();d.jointArms=null;
     d.finery?.release();
     d.finery = null;
   }
   if (!d.handles) {
     // Built the first time they are seen, so a town of sixty does not mesh sixty people in one frame.
-    const meshes = buildPerson(d.look, p.id);
+    const meshes = buildPerson(d.look, p.id, !!d.look.core);
     d.handles = PIECES.map((piece) => stage.spawnMesh(meshes[piece], IDENTITY));
+    if(d.look.core){const face=buildCoreFace(d.look,p.id);d.face={head:stage.spawnMesh(face.head,IDENTITY),eyes:stage.spawnMesh(face.eyes,IDENTITY),smile:stage.spawnMesh(face.smile,IDENTITY)};}
+    if(d.look.core){const arm=buildArticulatedArm(d.look,p.id);d.jointArms=[0,1].map(()=>({upper:stage.spawnMesh(arm.upper,IDENTITY),fore:stage.spawnMesh(arm.fore,IDENTITY),paw:stage.spawnMesh(arm.paw,IDENTITY)}));}
     // L57: their wedding finery, over the figure.
     const extra = isFinery(p.costume) ? fineryMesh(d.look, d.rig, p.costume, p.id) : isBeachWear(p.costume) ? beachMesh(d.look, d.rig, p.costume, p.id) : isBarbarian(p.costume) ? barbarianMesh(d.look, d.rig, p.costume, p.id) : null;
     d.finery = extra ? stage.spawnMesh(extra, IDENTITY) : null;
     d.shown = false;
   }
   const tumble = p.tumble ?? null;
-  const name = p.react ?? p.pose;
+  const name = p.cafePhase==='drinking'&&p.seat>=0&&!tumble ? 'sit' : p.react ?? p.pose;
   const walking = !tumble?.pose && (name === 'walk' || name === 'run' || name === 'panic');
   const pose = tumble?.pose ? { ...tumble.pose } : poseOf(name, walking ? p.stride : p.poseTime, p.rank);
+  const drinking=p.cafePhase==='drinking'&&!tumble&&(!p.roofVisit||p.roofVisit.phase==='seated');
+  const holdingCoffee=!tumble&&(drinking||p.cafePhase==='ready'||!!p.roofVisit&&p.cafePhase==='drinking');
+  const receiving=!tumble&&p.localVisit?.purpose==='pickup'&&(p.pickupProgress!==undefined||p.cafePhase==='ready'&&seconds-(p.cafeSince??seconds)<.65);
+  const brew=!tumble&&d.look.core==='Milo'&&p.mode==='linger'&&p.goal?.cafeStop==='counter'?p.brewStage:undefined;
+  const labWork=!tumble&&d.look.core==='Nini'&&p.mode==='linger'&&p.goal?.labWork?p.labStage:undefined;
+  const outdoorWork=!tumble&&p.mode==='linger'&&p.goal?.outdoorStop?p.outdoorStage:undefined;
+  const studioWork=!tumble&&d.look.core==='Pip'&&p.mode==='linger'&&p.goal?.studioWork?p.studioStage:undefined;
+  const photoWork=!tumble&&d.look.core==='Lumi'&&p.mode==='linger'&&p.goal?.photoSite?p.photoStage:undefined;
+  // Work takes precedence over incidental poses, umbrella and other handheld props.
   // L26: a strong gust, and a hand goes to the hat.
   if (gust && d.look.hat !== 'none' && (walking || name === 'stand')) {
     pose.armR = 2.95;
@@ -399,20 +694,31 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
   }
   // Hands on what they hold (hands.ts): the thing is placed, then the arms are posed onto it.
   // Seasons: in the rain, an umbrella for anyone walking or standing about with their hands free.
-  const tool = tumble ? null :
+  const tool = tumble || holdingCoffee || receiving || brew || labWork || outdoorWork || studioWork || photoWork ? null :
     toolOf(p, name) ??
     (sky.rain > 0.25 && !p.load && rand(0, p.id, 'umbrella') < 0.75 && (walking || name === 'stand' || name === 'look' || name === 'chat')
       ? UMBRELLAS[Math.floor(rand(0, p.id, 'umbrella-colour') * UMBRELLAS.length)]!
       : null);
   // A load is in the hands whatever the pose (a cheer, a turn to look, a flinch): only the scythe leaves them, to mow.
-  const holding = p.load !== null && name !== 'mow';
+  const holding = !holdingCoffee && !receiving && !brew && !labWork && !outdoorWork && !studioWork && !photoWork && p.load !== null && name !== 'mow';
   const longTool = applyHold(pose, d.rig, {
-    tool: tool ?? (walking && !tumble && p.carrying && !p.load ? (p.work?.job === 'baker' ? 'tray' : 'sack') : null),
+    tool: tool ?? (walking && !tumble && !holdingCoffee && !brew && !labWork && !outdoorWork && !studioWork && !photoWork && p.carrying && !p.load ? (p.work?.job === 'baker' ? 'tray' : 'sack') : null),
     load: holding ? p.load : null,
     hold: holding ? HOLD_OF[p.load!] : null,
     anchor: holding ? holdAnchor(p.load!) : null,
   });
   if (holding && walking && HEAVY.has(p.load!)) pose.lean += 0.14;
+  if(!tumble&&!tool&&!holding&&!longTool)coreMotion(pose,d.look,seconds,walking,name==='stand'||name==='sit',holdingCoffee);
+  if((p.localVisit?.purpose==='exhibit'&&p.localVisit.toy||p.goal?.deliveryId!==undefined)&&!tumble){pose.armL=1.18;pose.armR=1.18;pose.outL=.08;pose.outR=.08;}
+  const coffee=holdingCoffee?coffeeGesture(pose,d.look,p.poseTime,drinking):null;
+  if(brew)brewPose(pose,brew,p.brewProgress??0);
+   if(receiving){pose.armR=1.45;pose.outR=.10;pose.lean=.12;}
+   if(p.civicActivity==='阅读'){pose.armL=1.28;pose.armR=1.28;pose.outR=-.15;pose.outL=-.15;pose.lean=.08;}
+   if(p.civicActivity==='用餐'){pose.armR=1.22+.64*Math.max(0,Math.sin(seconds*1.8));pose.outR=.07;}
+  if(labWork)labPose(pose,labWork,p.labProgress??0);
+  if(outdoorWork)outdoorPose(pose,outdoorWork,p.outdoorProgress??0,d.look.core==='Kiki');
+  if(studioWork)studioPose(pose,studioWork,p.studioProgress??0);
+  if(photoWork)photoPose(pose,photoWork,p.photoProgress??0);
   const sitting = name === 'sit' && p.seat >= 0;
   const scale = d.look.scale * (edge ? 1 : 0.35 + 0.65 * p.fade) * (tumble?.grow ?? 1) * (p.raider ? raiderScale() : 1);
   const away = edge ? 1 - p.fade : 0;
@@ -453,7 +759,7 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
     d.shown = false; // place it now
   }
   // An errand's load: in the hands, at the body's frame (a scythe off the shoulder and in the hands while mowing).
-  const load = name === 'mow' ? null : p.load;
+  const load = name === 'mow'||holdingCoffee||brew||labWork||outdoorWork||studioWork||photoWork ? null : p.load;
   if (d.load && d.load.kind !== load) {
     d.load.handle.release();
     d.load = null;
@@ -461,6 +767,75 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
   if (load && !d.load) {
     d.load = { kind: load, handle: stage.spawnMesh(carriedMesh(load), world.subarray(0, 16)) };
     d.shown = false;
+  }
+  // Use articulated sleeves only for supported free-hand motions; keep native tool and load rig intact.
+  const jointed=!!d.jointArms&&!tumble&&!tool&&!holding&&!longTool&&(!p.carrying||!!holdingCoffee||!!brew||!!labWork||!!outdoorWork||!!studioWork||!!photoWork)&&(!gust||!!brew||!!labWork||!!outdoorWork||!!studioWork||!!photoWork);
+  let gripOverride:[number,number,number]|undefined,leftGrip:[number,number,number]|undefined;
+  if(d.jointArms){
+    const brewing=!!brew||!!labWork||!!outdoorWork||!!studioWork||!!photoWork;
+    for(let i=0;i<2;i++){
+      const h=d.jointArms[i]!;
+      for(const part of Object.values(h))part.setVisible(jointed);
+      if(jointed){const offset=(3+i)*16;
+        const legacy=world.subarray(offset,offset+16),angles=armAngles(d.look,name,p.poseTime,i===0?-1:1,coffee?.sip??null,brewing);
+         const insideWork=p.localVisit?.purpose==='work'&&p.localVisit.phase==='seated';
+         const target=i===1?(receiving?PICKUP_GRIP:insideWork?(brew?BREW_CONTACTS[brew]:labWork?WORK_CONTACTS[9]:outdoorWork?WORK_CONTACTS[8]:studioWork?WORK_CONTACTS[10]:undefined):undefined):undefined;
+         const a=target?reachArm(legacy,angles,[target.x,target.y,target.z],.85):articulatedArm(legacy,angles);
+        h.upper.setMatrix(a.upper);h.fore.setMatrix(a.fore);h.paw.setMatrix(a.paw);
+        if(i===1)gripOverride=a.grip;else leftGrip=a.grip;
+      }
+    }
+  }
+  if(photoWork&&gripOverride&&leftGrip){
+    const c=Math.cos(p.heading)*scale,s=Math.sin(p.heading)*scale;
+    const x=(gripOverride[0]+leftGrip[0])/2,y=(gripOverride[1]+leftGrip[1])/2,z=(gripOverride[2]+leftGrip[2])/2;
+    const m=[c,0,-s,0,0,scale,0,0,s,0,c,0,x,y+.010*scale,z,1];
+    d.photoCamera??=stage.spawnMesh(photoCameraMesh(),m);d.photoCamera.setMatrix(m);d.photoCamera.setVisible(true);
+  }else if(d.look.core==='Lumi'){
+    const m=new Float32Array(world.subarray(0,16));
+    for(let i=0;i<3;i++)m[12+i]=m[12+i]!+m[4+i]!*.175+m[8+i]!*.074;
+    d.photoCamera??=stage.spawnMesh(photoCameraMesh(),m);d.photoCamera.setMatrix(m);d.photoCamera.setVisible(true);
+  }else if(d.photoCamera){d.photoCamera.release();d.photoCamera=null;}
+  // The outer curve of the handle is locked to the animated paw's real centre.
+  if(coffee||brew==='handoff'){
+    const drink=(brew==='handoff'?p.brewDrink:p.cafeDrink)??'americano';
+    const gesture=coffee??{sip:0,yaw:-1.4,tilt:0};
+    const m=coffeeGripMatrix(world.subarray(64,80),d.rig,p.heading,scale,gesture,gripOverride);
+    // Put the cup on the pickup mat, then lift it from that same point. The
+    // ledger transfers ownership once, so no second cup appears before settlement.
+    const indoor=p.localVisit?.phase==='seated'&&p.localVisit.purpose==='work';
+    const toTray=brew==='handoff'&&indoor?pickupCupBlend(((p.brewProgress??0)-.45)/.55):p.cafePhase==='ready'&&p.localVisit?.purpose==='pickup'?1-pickupCupBlend((seconds-(p.cafeSince??seconds))/.65):0;
+    if(toTray>0){m[12]=m[12]!+(PICKUP_TRAY.x-m[12]!)*toTray;m[13]=m[13]!+(PICKUP_TRAY.y-m[13]!)*toTray;m[14]=m[14]!+(PICKUP_TRAY.z-m[14]!)*toTray;}
+    if(d.cafeCup&&d.cafeCupDrink!==drink){d.cafeCup.release();d.cafeCup=null;}
+    if(!d.cafeCup){d.cafeCup=stage.spawnMesh(cupMesh(drink),m);d.cafeCupDrink=drink;}
+    d.cafeCup.setMatrix(m);d.cafeCup.setVisible(true);
+  }else if(d.cafeCup){d.cafeCup.release();d.cafeCup=null;}
+  const propKind=brew==='steam'||brew==='pour'||brew==='water'?'pitcher':brew==='tamp'?'tamper':brew==='clean'?'cloth':p.civicActivity==='阅读'?'book':p.civicActivity==='用餐'?'snack':null;
+  if(d.brewProp&&d.brewProp.kind!==propKind){d.brewProp.handle.release();d.brewProp=null;}
+  if(propKind&&gripOverride){
+    const [x,y,z]=propKind==='book'&&leftGrip?[(gripOverride[0]+leftGrip[0])/2,(gripOverride[1]+leftGrip[1])/2,(gripOverride[2]+leftGrip[2])/2]:gripOverride;const c=Math.cos(p.heading),sn=Math.sin(p.heading),tilt=brew==='pour'?.9*(p.brewProgress??0):0,ct=Math.cos(tilt),st=Math.sin(tilt);
+    const m=[c*scale,0,-sn*scale,0,sn*st*scale,ct*scale,c*st*scale,0,sn*ct*scale,-st*scale,c*ct*scale,0,x,y-.03*scale,z,1];
+    if(!d.brewProp)d.brewProp={kind:propKind,handle:stage.spawnMesh(brewMesh(propKind),m)};
+    d.brewProp.handle.setMatrix(m);d.brewProp.handle.setVisible(true);
+  }else d.brewProp?.handle.setVisible(false);
+  // Effects anchored to the espresso group's drip tray and wand, only while that recipe step runs.
+  const effect=brew==='extract'?'stream':brew==='steam'?'steam':null;
+  if(d.brewFx&&(d.brewFxKind!==effect||!effect)){d.brewFx.release();d.brewFx=null;}
+  const indoorBrew=p.localVisit?.purpose==='work'&&p.localVisit.phase==='seated';
+  if(effect&&(indoorBrew||Math.abs(p.x-CAFE_STOPS.counter.x)<.4&&Math.abs(p.z-CAFE_STOPS.counter.z)<.4)){
+    const t=p.brewProgress??0,steam=effect==='steam';
+    const anchor=indoorBrew?(steam?R.indoorSteam:R.indoorExtract):steam?R.outdoorSteam:R.outdoorExtract;
+    const m=[1,0,0,0,0,steam?.6+t*.4:indoorBrew?.28:.10,0,0,0,0,1,0,anchor.x,anchor.y,anchor.z,1];
+    if(!d.brewFx){d.brewFx=stage.spawnMesh(brewMesh(effect),m);d.brewFxKind=effect;}
+    d.brewFx.setMatrix(m);d.brewFx.setVisible(true);
+  }else d.brewFx?.setVisible(false);
+  if(d.face){
+    const motion=faceMotion(d.look,seconds,walking,holdingCoffee,p.bubble,rand(0,p.id,'face-phase')*7);
+    if(p.mood&&!tumble){if(p.mood.energy<35){motion.pitch+=.07;motion.smile=false;}else if(p.mood.joy>=82&&!walking)motion.smile=true;else if(p.mood.joy<45)motion.smile=false;}
+    if(tumble){motion.yaw=0;motion.pitch=0;}
+    const fm=faceMatrices(world.subarray(0,16),d.rig,motion);
+    d.face.head.setMatrix(fm.head);d.face.eyes.setMatrix(fm.eyes);d.face.smile.setMatrix(fm.head);
+    d.face.head.setVisible(true);d.face.eyes.setVisible(true);d.face.smile.setVisible(motion.smile&&!tumble);
   }
   // A still figure is left alone: nothing moved, so the page need not redraw its shade.
   let same = d.shown;
@@ -470,6 +845,7 @@ function draw(p: Person, d: Drawn, stage: LifeStage, gust: boolean): void {
     d.finery?.setVisible(true);
     d.shown = true;
   }
+  if(d.jointArms){d.handles[3]!.setVisible(!jointed);d.handles[4]!.setVisible(!jointed);}
   if (same) return;
   d.last.set(world);
   for (let i = 0; i < 5; i++) d.handles[i]!.setMatrix(world.subarray(i * 16, i * 16 + 16));
@@ -526,6 +902,7 @@ export default defineSystem<State>({
   order: 20,
   create(ctx) {
     const drawn = new Map<Person, Drawn>();
+    const animalTown = typeof location !== 'undefined' && new URLSearchParams(location.search).get('scenario') === 'animal-town-v4';
     const doorAt = (door: NavDoor): { x: number; z: number } | null => {
       if (door.socket === undefined || door.dir === undefined) return null;
       const m = ctx.stage.socket(door.socket);
@@ -574,7 +951,11 @@ export default defineSystem<State>({
           if (what === 'start') scaresOf(ctx.stage).add(s.cell, 3, false, ctx.signals.time.seconds);
         },
         added(p) {
-          const look = lookOf(p.look, p.child);
+          let look = lookOf(p.look, p.child);
+          if(animalTown){
+            const profile=CORE_CAST.find(c=>p.id==='animal-town:'+c.name);
+            if(profile){bindCoreProfile(p,profile);look=coreLook(look,profile);}
+          }
           drawn.set(p, { look, rig: rigOf(look), handles: null, shown: false, last: new Float32Array(96), bubble: null, kite: null, tool: null, load: null, base: look, costume: null, askew: null, stroke: 0 });
         },
         removed(p) {
@@ -587,6 +968,10 @@ export default defineSystem<State>({
           d?.load?.handle.release();
           d?.askew?.release();
           d?.finery?.release();
+          d?.cafeCup?.release();d?.photoCamera?.release();
+          d?.brewProp?.handle.release();d?.brewFx?.release();
+          if(d?.face)for(const h of Object.values(d.face))h.release();
+          for(const arm of d?.jointArms??[])for(const h of Object.values(arm))h.release();
           drawn.delete(p);
         },
       },
@@ -607,9 +992,16 @@ export default defineSystem<State>({
     // The debug handle for browser tests and for watching (like the app's window.__lc): the newest crowd.
     (globalThis as { __lcPeople?: Crowd }).__lcPeople = crowd;
     (globalThis as { __lcTown?: LivingTown }).__lcTown = town;
-    return { crowd, town, drawn, bubbleMesh: null, lineMesh: null, standIns: [], tick: -1, fresh: true, unsubscribe, art: null };
+    return { harbor:{},harborPresent:false,sportPresent:false,animalTown,tourists:createHarborVisitors(),crowd, town, drawn, bubbleMesh: null, lineMesh: null, standIns: [], tick: -1, fresh: true, unsubscribe, art: null };
   },
   sync(state, next, _prev, ctx) {
+    state.harborPresent=state.animalTown&&HARBOR.cells.every(([x,z])=>next.shape.world.blocks.get(key(x,0,z))?.kind==='dock');
+    const sport=WHIZWAVE_SPORT;state.sportPresent=state.animalTown&&Array.from({length:sport.w*sport.d},(_,i)=>key(sport.x+i%sport.w,1,sport.z+Math.floor(i/sport.w))).every(k=>next.shape.world.floors.get(k)==='field');
+    if(next.dressing)state.tourists.sync(state.harborPresent&&state.sportPresent?next.dressing.nav:null);
+    state.rustlePresent=venueCells(7).every(([x,z])=>next.shape.world.blocks.get(key(x!,1,z!))?.style===7);
+    state.labPresent=venueCells(9).every(([x,z])=>next.shape.world.blocks.get(key(x,1,z))?.style===9);
+    state.poolPresent=next.shape.world.blocks.get(key(26,1,25))?.style===8&&next.shape.world.blocks.get(key(27,1,25))?.style===8;
+    state.studioPresent=next.shape.world.blocks.get(key(23,1,19))?.style===10&&next.shape.world.blocks.get(key(24,1,19))?.style===10;
     if (!next.dressing) {
       // Just after an edit: the town's chains take the new shape now (L54 reads what landed).
       state.town.sync(next.shape, null, ctx.signals.time);
@@ -637,6 +1029,12 @@ export default defineSystem<State>({
     sky.rain = weatherOf(signals).rain;
     sky.cold = seasonOf(signals).cold;
     state.town.step(dt, signals.time);
+    state.tourists.step(dt,signals.time.isDay||signals.time.isDawn,(x,z)=>state.crowd.people.some(p=>p.visible&&Math.abs(p.y-.8)<.25&&Math.hypot(p.x-x,p.z-z)<.26),(visitor,event)=>state.crowd.harborVisitorEvent?.(visitor.id,event,visitor.position.x,visitor.position.z));
+    updateHarborArt(state.harbor,ctx.stage,state.harborPresent,state.sportPresent,state.tourists.snapshot(),signals.time.seconds,state.crowd.outdoor);
+    updateLabRobot(state,ctx.stage,state.crowd.lab,signals.time.seconds);
+    updateDrone(state,ctx.stage,state.crowd.drone,signals.time.seconds);
+    updateStudioArt(state,ctx.stage,state.crowd.studio);
+    updateRoofLife(state,ctx.stage,signals.time.seconds);
     // L50: the scuffle's cloud, its pop-outs, its swearing and the dazed stars.
     const sc = state.crowd.scuffles.now;
     if (state.art && (!sc || sc.n !== state.art.n)) {
@@ -660,7 +1058,7 @@ export default defineSystem<State>({
       for (const p of state.crowd.people) {
         if (!p.tumble?.rot) continue;
         const d = state.drawn.get(p);
-        if (d) draw(p, d, ctx.stage, false);
+        if (d) draw(p, d, ctx.stage, false, signals.time.seconds);
       }
       return;
     }
@@ -670,7 +1068,16 @@ export default defineSystem<State>({
       const d = state.drawn.get(p);
       if (!d) continue;
       const gust = p.visible && d.look.hat !== 'none' && signals.wind(p.x, p.z).strength > PEOPLE.gust;
-      draw(p, d, ctx.stage, gust);
+      // Reveal only actual indoor occupants when their building is being observed.
+      const indoorDoor=p.mode==='home'?state.crowd.nav?.doors.find(q=>q.structure===p.home):p.mode==='visit'?p.inside:null;
+      const civic=indoorDoor?civicAt(keyX(indoorDoor.cell),keyZ(indoorDoor.cell)):undefined;
+      const showIndoor=!!d.look.core&&civic?.id===state.crowd.interiorStyle;
+      if(showIndoor&&civic){
+        const residents=state.crowd.people.filter(q=>q.mode==='home'&&q.home===p.home&&q.id.startsWith('animal-town:')).sort((a,b)=>a.id.localeCompare(b.id));
+        const slot=p.mode==='home'?Math.max(0,residents.indexOf(p)):0;
+        const pose=p.goal?.civicWork?{x:civic.x+civic.w-.24,y:.85,z:civic.z+.76,heading:Math.PI,pose:'tend' as const,seat:-1,activity:'查看商品' as const}:(p.mode==='home'?homePose(civic,d.look.core!,signals.time.seconds,signals.time.isNight):undefined)??civicOccupant(civic,slot,signals.time.seconds,signals.time.isNight);
+        draw({...p,...pose,civicActivity:pose.activity,visible:true,inCloud:false,fade:1,lift:0,drawX:0,drawZ:0,edgeX:0,edgeZ:0,react:null,poseTime:signals.time.seconds,load:null,carrying:false,flying:false},d,ctx.stage,false,signals.time.seconds);
+      }else draw(p,d,ctx.stage,gust,signals.time.seconds);
       // The chat bubble over whoever is talking (L26).
       const talking = p.bubble && p.visible;
       if (talking) {
@@ -714,7 +1121,11 @@ export default defineSystem<State>({
     }
   },
   dispose(state, ctx) {
-    state.unsubscribe();
+    state.unsubscribe();disposeHarborArt(state.harbor);
+    state.robot?.release();state.robotLamp?.release();state.drone?.release();for(const h of state.droneRotors??[])h.release();
+    for(const h of state.deliveredDisplay?.values()??[])h.release();state.deliveredDisplay?.clear();
+    state.roofExhibit?.handle.release();state.carryingExhibit?.handle.release();for(const h of state.poolRipples??[])h.release();
+    state.studioPrototype?.handle.release();for(const h of state.studioDisplay?.values()??[])h.release();state.studioDisplay?.clear();
     state.town.dispose();
     if (state.art) releaseArt(state.art);
     state.art = null;
@@ -729,6 +1140,10 @@ export default defineSystem<State>({
       d.load?.handle.release();
       d.askew?.release();
       d.finery?.release();
+      d.cafeCup?.release();d.photoCamera?.release();
+      d.brewProp?.handle.release();d.brewFx?.release();
+      if(d.face)for(const h of Object.values(d.face))h.release();
+      for(const arm of d.jointArms??[])for(const h of Object.values(arm))h.release();
     }
     state.drawn.clear();
   },

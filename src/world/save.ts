@@ -185,6 +185,9 @@ function sortedKeys<K extends number>(m: ReadonlyMap<K, unknown>): K[] {
  * machine-made repeats can); a tie goes to version 5.
  */
 export function encodeTown(w: World): string {
+  // V5 stores house styles in three bits. Preserve old codes, and use the
+  // byte-wide V2–V4 codec for towns with appended landmark styles.
+  if ([...w.blocks.values()].some(b => (b.style ?? 0) > 7)) return encodeDeflated(w);
   const ranged = encodeRanged(w);
   const deflated = encodeDeflated(w);
   return deflated.length < ranged.length ? deflated : ranged;

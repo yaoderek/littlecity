@@ -2,6 +2,7 @@
 // (L26) and the kite (L28); and (animation polish) the tools of the trades in
 // their hands. Meshes only; the people system places them.
 
+import {TRAY_AT,drawBreadTray} from './tray-hold';
 import { rotationY, translation } from '@/core/mat4';
 import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
 import { PALETTE } from '@/style/palette';
@@ -137,10 +138,7 @@ export function toolMesh(tool: Tool, colour: string = PALETTE.red): MeshData {
       b.at(translation(0, 0.19, 0.1), () => b.lathe([[0, -0.05], [0.042, -0.044], [0.046, 0.0], [0.034, 0.04], [0.012, 0.055], [0, 0.058]], { segments: 7 }));
       break;
     case 'tray':
-      b.setColor(PALETTE.wood);
-      b.box([-0.07, 0.15, 0.06], [0.07, 0.158, 0.16]);
-      b.setInk('loaves').setColor('#d79a55');
-      for (const x of [-0.04, 0, 0.04]) b.at(translation(x, 0.158, 0.11), () => b.lathe([[0, 0], [0.018, 0.002], [0.014, 0.016], [0, 0.02]], { segments: 6 }));
+      b.at(translation(...TRAY_AT),()=>drawBreadTray(b));
       break;
     case 'pole':
       // Up through the fist (arm frame: the hand is 0.093 down the arm).

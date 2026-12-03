@@ -22,6 +22,7 @@ interface Berth {
   yaw: number;
 }
 
+import { HARBOR } from '@/core/animal-layout';
 const open = (facts: Facts, x: number, z: number): boolean =>
   inColumnBounds(x, z) && facts.terrain.height[columnIndex(x, z)] === 0 && !facts.kinds.has(key(x, 0, z));
 
@@ -58,6 +59,7 @@ export default defineRule<Berth>({
   townWide: true,
   about: 'Reads: dock cells, the sea lane, open water by the docks reachable from the sea. Emits: one fishing boat (at = null) with its berth beside any dock it fits.',
   find({ facts }) {
+    if(facts.seed===1984&&HARBOR.cells.every(([x,z])=>facts.kinds.get(key(x,0,z))==='dock'))return [];
     if (seaLane(facts).kind === 'none') return [];
     const berth = berthOf(facts);
     return berth ? [{ anchor: key(0, 0, 0), key: 0, data: berth }] : [];

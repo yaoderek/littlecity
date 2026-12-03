@@ -107,7 +107,7 @@ void main(){
 #endif
   // Three passes share this shader and each draws its own triangles: the page (everything solid),
   // OVERLAY (light beams and mist) and GHOST (the preview: slots whose glow is negative).
-  bool beam = abs(pat - 27.0) < 0.5 || abs(pat - 28.0) < 0.5;
+  bool beam = abs(pat - 27.0) < 0.5 || abs(pat - 28.0) < 0.5 || abs(pat - 29.0) < 0.5;
   bool ghost = params.x < -0.5;
 #if defined(GHOST)
   if (!ghost || beam) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -469,7 +469,14 @@ void main(){
   gl_FragDepth = pat == 28 && vParams.w > 0.0 ? 1.0 : gl_FragCoord.z;
 #endif
   vec3 vn = normalize(vVN);
-  if (pat == 28) {
+  if (pat == 29) {
+    // Landmark glazing: a light premultiplied wash over the already rendered interior.
+    float stripe = fract((vW.x - vW.z) * 1.8 + vW.y * 2.3);
+    float shine = 1.0 - smoothstep(0.035, 0.085, abs(stripe - 0.36));
+    float a = 0.13 + 0.16 * shine;
+    vec3 c = mix(toSrgb(base) * uTint, vec3(0.96, 0.99, 1.0), shine * 0.65);
+    oColor = vec4(c * a, a);
+  } else if (pat == 28) {
     // Mist (smoke, cloud): a watercolour wash, thick where the puff faces you and thinning to
     // nothing at its rim, so it has no edge to ink; a slow grain breaks it up like pigment on paper.
     // Graded like the page (it is drawn after the grade). Param a is its opacity.

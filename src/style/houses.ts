@@ -269,6 +269,11 @@ export const HOUSE_STYLES: readonly HouseStyle[] = [
     walls: null,
     chimney: { stack: 'plaster', pots: 2 },
   },
+  // Animal Town landmark styles (append-only for save compatibility).
+  { name: 'Rustle Coffee', wall: 5, hint: 'Warm cafe with glazed entrance and timber details', roof: 2, cover: 'shingles', family: 'tall', door: 'glazed', accent: ['wood','leafDark','metal'], accent2: 'white', trim: 'white', storeyBands: false, timberGable: false, plankUpper: true, walls: 'planks', chimney: { stack: 'plaster', pots: 1 } },
+  { name: 'Whizwave Outdoor', wall: 3, hint: 'Green outdoor shop with large glazed entrance', roof: 3, cover: 'shingles', family: 'tall', door: 'glazed', accent: ['leafDark','metal','wood'], accent2: 'yellow', trim: 'white', storeyBands: false, timberGable: false, plankUpper: true, walls: null, chimney: { stack: 'stone', pots: 1 } },
+  { name: 'AI Creative Lab', wall: 5, hint: 'Light glass-roof creative laboratory', roof: 1, cover: 'glass', family: 'tall', door: 'glazed', accent: ['metal','glass','leafDark'], accent2: 'white', trim: 'white', storeyBands: true, timberGable: false, plankUpper: false, walls: null, chimney: { stack: 'plaster', pots: 1 } },
+  { name: 'Toy Studio', wall: 1, hint: 'Playful workshop with rounded windows', roof: 4, cover: 'shingles', family: 'arched', door: 'glazed', accent: ['redDark','wood','metal'], accent2: 'pink', trim: 'white', storeyBands: false, timberGable: false, plankUpper: false, walls: null, chimney: { stack: 'brick', pots: 1 } },
 ];
 
 /** A valid Block.style value: 0 (Random) or 1–HOUSE_STYLES.length. */

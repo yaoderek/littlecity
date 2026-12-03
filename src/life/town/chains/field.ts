@@ -25,6 +25,7 @@
 // they stand, the ball stays where it is if the court is still there, else
 // it goes with a puff). Players taken away by anything else end the game too.
 
+import { WHIZWAVE_SPORT } from '@/core/animal-layout';
 import { CELL_H, key, keyY, type CellKey } from '@/core/grid';
 import type { Mat4 } from '@/core/mat4';
 import { rand } from '@/core/rand';
@@ -285,6 +286,8 @@ export function fieldChain(): FieldChain {
       for (const s of shape.structures.values()) {
         if (s.kind !== 'field') continue;
         const court = fieldCourtOf(shape, s, CELL_H);
+        // This authored court is run by Kiki's outing controller, not the generic 4-player league.
+        if(shape.world.seed===1984&&court&&court.rect.x0===WHIZWAVE_SPORT.x&&court.rect.z0===WHIZWAVE_SPORT.z&&court.rect.w===WHIZWAVE_SPORT.w&&court.rect.d===WHIZWAVE_SPORT.d)continue;
         if (!court) continue;
         const sport = SPORTS[court.role];
         if (!sport) continue;

@@ -36,6 +36,7 @@ export default definePart({
   build(item, ctx) {
     const b = ctx.mesh();
     const shop = item.params?.shop ?? 'bakery';
+    if(item.params?.compact){b.translate(0,.08,0);b.scale(.8);}
     const arm = 0.25, drop = 0.045;
     const bw = 0.19, bh = 0.15, cz = 0.14, top = -drop, cy = top - bh / 2;
     // Bracket: an arm and a brace, one piece of iron.

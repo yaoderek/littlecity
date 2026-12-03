@@ -68,6 +68,8 @@ import { SLOT_AIR, SLOT_LIFTED, SLOT_WIDTH, SlotTable } from './slots';
 import { buildTerrainColumns } from '@/gen/terrain/terrain.gen';
 import { createGroundMotion } from './ground-motion';
 import { itemKind, meshInAir } from './item-kind';
+import { landmarkMesh } from './animal-landmarks';
+import { civicById,civicForCells } from '@/core/civic-layout';
 import { eyeFrame, type EyeFrame } from './eyecam';
 
 /** While only props and actors move, the grounding picture is redrawn every this many frames. */
@@ -744,6 +746,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
   const partOutputs = new Map<string, PartOutput>();
   const spawnOutputs = new Map<string, PartOutput>();
   let shape: ShapePlan | null = null;
+  let landmarkInterior=0;
   let dressing: DressingPlan | null = null;
   let layout: Layout | null = null;
   const anchorFrames = new Map<string, Mat4Like>();
@@ -925,6 +928,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     const old = structures.get(s.id);
     const t = performance.now();
     const out = generators.build(s, next, parts);
+    out.mesh = landmarkMesh(s, next, out.mesh,landmarkInterior);
     spent.generators += performance.now() - t;
     spent.structures++;
     spent.vertices += out.mesh.position.length / 3;
@@ -1083,6 +1087,20 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
    * `onlyMoved` (a drain's sync, with no life.sync after it): an item whose mesh and place are as they
    * were keeps whatever pose and visibility life gave it.
    */
+  // Hide only visual attachments owned by the currently opened civilian shell.
+  // The separate slot mask preserves each actor's live visibility and transforms.
+  const refreshCivicSuppression=(next:DressingPlan|null=dressing):void=>{
+    if(!shape||!next)return;
+    const site=civicById(landmarkInterior);
+    const owner=site?[...shape.structures.values()].find(s=>s.kind==='house'&&civicForCells(shape!.world.seed,s.cells,shape!.world.blocks.get(s.cells[0]!)?.style??0)?.id===site.id):undefined;
+    const cells=new Set(owner?.cells??[]);
+    const sockets=new Set([...shape.sockets,...next.sockets].filter(s=>owner&&(s.structure===owner.id||cells.has(s.cell))).map(s=>s.id));
+    for(const item of [...next.props,...next.actors]){
+      const at=item.at,it=items.get(item.id);if(!it)continue;
+      const suppress=!!owner&&!!at&&('socket' in at?sockets.has(at.socket):'cell' in at?cells.has(at.cell):sockets.has(at.from)||sockets.has(at.to));
+      slots.setSuppressed(it.slot,suppress);
+    }
+  };
   const syncDressing = (next: DressingPlan, onlyMoved = false): void => {
     const seen = new Set<string>();
     const live = new Set<string>();
@@ -1125,6 +1143,7 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
       unseen.delete(id);
     }
     for (const k of partOutputs.keys()) if (!live.has(k)) partOutputs.delete(k);
+    refreshCivicSuppression(next);
   };
 
   // ── the stage: how life moves things ─────────────────────────────────────
@@ -1419,6 +1438,18 @@ export function createTownView(canvas: HTMLCanvasElement, opts: ViewOptions = {}
     },
 
     getCamera: () => ({ ...goal, target: [...goal.target] as [number, number, number] }),
+    setLandmarkInterior(style) {
+      const next=Number.isInteger(style)&&(style>=7&&style<=10||!!civicById(style))?style:0;
+      if(next===landmarkInterior)return;
+      const old=landmarkInterior;landmarkInterior=next;
+      if(!shape)return;
+      const t0=beginRebuild();
+      for(const s of shape.structures.values()){
+        const st=shape.world.blocks.get(s.cells[0]!)?.style;
+        if(s.kind==='house'&&st){const id=civicForCells(shape.world.seed,s.cells,st)?.id??st;if(id===old||id===next)buildStructure(s,shape);}
+      }
+      rebuildLayout();refreshCivicSuppression();endRebuild(t0);
+    },
     setCamera(p) {
       goal = clampPose(
         {

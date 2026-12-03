@@ -4,6 +4,7 @@
 // whatever the app, the UI and the renderer become.
 
 import { createLife } from '@/life/runtime';
+import { crowdOf } from '@/life/doors/table';
 import { createSignals, partPhases, type TownSignals } from '@/life/signals';
 import { applyCalendar } from '@/life/season';
 import type { LifeRuntime, SignalsDriver } from '@/life/api';
@@ -85,6 +86,15 @@ const api = {
     view!.render(signals!);
     await nextFrame();
     return { ...view!.stats(), blocks: built.world.blocks.size };
+  },
+
+  /** Fixed spatial QA views of the same simulated Animal Town scene. */
+  async spatial(camera:{target:[number,number,number];yaw:number;pitch:number;zoom:number},style=0,time:TimeOfDay='day'){
+    if(!view||!signals)throw new Error('Load the town first');
+    view.setLandmarkInterior?.(style);crowdOf(view.stage)?.setInteriorStyle?.(style);view.setCamera(camera);setTime(signals,time);
+    life?.update(signals.advance(.1));
+    view.render(signals);await nextFrame();view.render(signals);await nextFrame();
+    return view.stats();
   },
 
   /** Frame statistics and one-edit timings for a scenario (npm run bench). */
